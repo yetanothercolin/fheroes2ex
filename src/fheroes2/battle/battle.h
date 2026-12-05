@@ -27,6 +27,9 @@
 #include <vector>
 
 class Army;
+class HeroBase;
+class SpellStorage;
+namespace Rand { class PCG32; }
 
 namespace Battle
 {
@@ -66,6 +69,8 @@ namespace Battle
     };
 
     Result Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex );
+    SpellStorage learnSpellsAtBattleStart( HeroBase & hero, const HeroBase & opponent, Rand::PCG32 & randomGenerator );
+    void showDivinationLearningDialog( const HeroBase & hero, const SpellStorage & learned );
 
     struct TargetInfo
     {
@@ -92,7 +97,11 @@ namespace Battle
         TR_MOVED = 0x00000002,
         TR_SKIP = 0x00000004,
 
-        TELEPORT_ABILITY = 0x00000008,
+        SP_REGENERATION = 0x00000008,
+        SP_RESIST_FIRE = 0x00000010,
+        SP_RESIST_WATER = 0x00000020,
+        SP_RESIST_AIR = 0x00000040,
+        SP_RESIST_EARTH = 0x00000080,
 
         LUCK_GOOD = 0x00000100,
         LUCK_BAD = 0x00000200,
@@ -104,7 +113,7 @@ namespace Battle
         CAP_MIRROROWNER = 0x00004000,
         CAP_MIRRORIMAGE = 0x00008000,
 
-        // UNUSED = 0x00010000,
+        FROZEN = 0x00010000,
 
         SP_BLOODLUST = 0x00020000,
         SP_BLESS = 0x00040000,
@@ -124,11 +133,12 @@ namespace Battle
         SP_PARALYZE = 0x40000000,
         SP_STONE = 0x80000000,
 
-        IS_GOOD_MAGIC = SP_BLOODLUST | SP_BLESS | SP_HASTE | SP_SHIELD | SP_STONESKIN | SP_DRAGONSLAYER | SP_STEELSKIN,
+        IS_GOOD_MAGIC = SP_BLOODLUST | SP_BLESS | SP_HASTE | SP_SHIELD | SP_STONESKIN | SP_DRAGONSLAYER | SP_STEELSKIN
+                        | SP_RESIST_FIRE | SP_RESIST_WATER | SP_RESIST_AIR | SP_RESIST_EARTH | SP_REGENERATION,
         IS_BAD_MAGIC = SP_CURSE | SP_SLOW | SP_BERSERKER | SP_HYPNOTIZE | SP_BLIND | SP_PARALYZE | SP_STONE,
         IS_MAGIC = IS_GOOD_MAGIC | IS_BAD_MAGIC | SP_ANTIMAGIC,
 
-        IS_PARALYZE_MAGIC = SP_PARALYZE | SP_STONE,
+        IS_PARALYZE_MAGIC = SP_PARALYZE | SP_STONE | FROZEN,
         IS_MIND_MAGIC = SP_BERSERKER | SP_HYPNOTIZE | SP_BLIND | SP_PARALYZE,
     };
 

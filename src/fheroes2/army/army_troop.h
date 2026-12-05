@@ -34,6 +34,11 @@ class OStreamBase;
 
 class Army;
 
+namespace fheroes2
+{
+    class BuildingTrade;
+}
+
 enum class PlayerColor : uint8_t;
 
 class Troop : public Monster
@@ -52,6 +57,14 @@ public:
         // Do nothing.
     }
 
+    Troop( const Troop & ) = default;
+
+    Troop & operator=( const Troop & troop )
+    {
+        Set( troop );
+        return *this;
+    }
+
     bool operator==( const Monster & mons ) const
     {
         return Monster::operator==( mons );
@@ -63,13 +76,18 @@ public:
 
     void SetCount( const uint32_t count )
     {
+        if ( _count == count ) {
+            return;
+        }
         _count = count;
+        onTroopChanged();
     }
 
     void Reset()
     {
         id = Monster::UNKNOWN;
         _count = 0;
+        onTroopChanged();
     }
 
     bool isMonster( const int mons ) const;
@@ -118,6 +136,8 @@ public:
 protected:
     static std::string GetSpeedString( const uint32_t speed );
 
+    virtual void onTroopChanged() {}
+
 private:
     friend OStreamBase & operator<<( OStreamBase & stream, const Troop & troop );
     friend IStreamBase & operator>>( IStreamBase & stream, Troop & troop );
@@ -128,6 +148,10 @@ private:
 class ArmyTroop : public Troop
 {
 public:
+    // Validate the reviewed quote and dwelling before exchanging resources and upgrading.
+    bool UpgradeWithTrade( const fheroes2::BuildingTrade & trade );
+
+    bool isUndead() const override;
     explicit ArmyTroop( const Army * army )
         : _army( army )
     {
@@ -168,5 +192,6 @@ public:
     std::string GetDefenseString() const override;
 
 private:
+    void onTroopChanged() override;
     const Army * _army;
 };

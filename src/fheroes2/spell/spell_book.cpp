@@ -41,6 +41,7 @@
 #include "localevent.h"
 #include "math_base.h"
 #include "math_tools.h"
+#include "scenario_rules.h"
 #include "screen.h"
 #include "tools.h"
 #include "translations.h"
@@ -411,7 +412,7 @@ void SpellBook::Edit( const HeroBase & hero )
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
     size_t firstSpellOnPageIndex = 0;
-    SpellStorage displayedSpells = SetFilter( Filter::ALL, &hero );
+    SpellStorage displayedSpells = SetFilter( Filter::ALL, &hero, true );
 
     const fheroes2::Sprite & bookmark_clos = Assets::getImage( ICN::BOOK, 5 );
 
@@ -472,8 +473,15 @@ void SpellBook::Edit( const HeroBase & hero )
 
                 const Spell spell = Dialog::selectSpell( Spell::NONE, false, spellsToExclude );
                 if ( spell != Spell::NONE ) {
-                    Append( spell );
-                    displayedSpells = SetFilter( Filter::ALL, &hero );
+                    if ( spell.isSpellGroup() ) {
+                        for ( const Spell & variant : spell.variants() ) {
+                            Append( variant );
+                        }
+                    }
+                    else {
+                        Append( spell );
+                    }
+                    displayedSpells = SetFilter( Filter::ALL, &hero, true );
                     redraw = true;
                 }
             }
@@ -486,7 +494,7 @@ void SpellBook::Edit( const HeroBase & hero )
                 const SpellStorage::const_iterator spell = displayedSpells.begin() + ( index + firstSpellOnPageIndex );
 
                 if ( spell < displayedSpells.end() && removeSpell( *spell ) ) {
-                    displayedSpells = SetFilter( Filter::ALL, &hero );
+                    displayedSpells = SetFilter( Filter::ALL, &hero, true );
                     redraw = true;
                 }
             }
@@ -510,10 +518,15 @@ void SpellBook::resetState()
     _spellFilter = Filter::ADVN;
 }
 
-SpellStorage SpellBook::SetFilter( const Filter filter, const HeroBase * hero /* = nullptr */ ) const
+SpellStorage SpellBook::SetFilter( const Filter filter, const HeroBase * hero /* = nullptr */, const bool forEditor /* = false */ ) const
 {
     const SpellStorage & storage = *this;
-    SpellStorage res = storage;
+    SpellStorage res;
+    for ( const Spell & spell : storage ) {
+        if ( forEditor || ( hero ? hero->HaveSpell( spell, true ) : !fheroes2ex::ScenarioRules::get().isSpellLearningBanned( spell.GetID() ) ) ) {
+            res.Append( spell );
+        }
+    }
 
     // add heroes spell scrolls
     if ( hero != nullptr ) {

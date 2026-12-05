@@ -26,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "army.h"
 #include "army_bar.h"
@@ -56,6 +57,11 @@ namespace Battle
         bool setup( const bool allowBackup, bool & resetBattleSetup );
 
         int32_t terrainType() const;
+
+        // Reapply after world creation, which resets the active rules. A failed file falls back to Original.
+        bool prepareRules( std::string & error );
+        bool setRuleset( const std::string & id, std::string & error );
+        const std::string & rulesetId() const { return _rulesetId; }
 
         void StartBattle();
 
@@ -107,6 +113,8 @@ namespace Battle
         std::array<ArmyInfo, 2> armyInfo;
 
         bool _backupCompleted{ false };
+        std::string _rulesetId;
+        std::string _lastDefaultRuleset;
 
         int32_t _terrainType{ Maps::Ground::UNKNOWN };
 

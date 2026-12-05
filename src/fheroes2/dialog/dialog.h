@@ -45,6 +45,7 @@ struct ArtifactSetData;
 
 namespace fheroes2
 {
+    class BuildingTrade;
     class DialogElement;
     class TextBase;
     enum class SupportedLanguage : uint8_t;
@@ -79,6 +80,8 @@ namespace Dialog
         PUZZLE = 0x0400,
         INFO = 0x0800,
         DIG = 0x1000,
+        TRADE = 0x2000,
+        REROLL = 0x4000,
 
         UPGRADE_DISABLE = MAX,
         BUTTONS = ( YES | OK | NO | CANCEL )
@@ -122,15 +125,17 @@ namespace Dialog
     bool inputString( const fheroes2::TextBase & title, const fheroes2::TextBase & body, std::string & result, const size_t charLimit, const bool isMultiLine,
                       const std::optional<fheroes2::SupportedLanguage> & textLanguage );
 
-    Troop RecruitMonster( const Monster & monster0, const uint32_t available, const bool allowDowngradedMonster, const int32_t windowOffsetY );
+    Troop RecruitMonster( const Monster & monster0, const uint32_t available, const bool allowDowngradedMonster, const int32_t windowOffsetY,
+                          std::optional<fheroes2::BuildingTrade> * trade = nullptr );
     void DwellingInfo( const Monster &, const uint32_t available );
-    int ArmyInfo( const Troop & troop, int flags, bool isReflected = false, const int32_t windowOffsetY = 0 );
+    int ArmyInfo( const Troop & troop, int flags, bool isReflected = false, const int32_t windowOffsetY = 0,
+                  fheroes2::BuildingTrade * upgradeTrade = nullptr );
     int ArmyJoinFree( const Troop & troop );
     int ArmyJoinWithCost( const Troop &, const uint32_t join, const uint32_t gold );
     int ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeMax, int32_t & redistributeCount, bool & useFastSplit, const std::string & troopName );
     void Marketplace( Kingdom & kingdom, bool fromTradingPost );
     int MakeGiftResource( Kingdom & kingdom );
-    int BuyBoat( bool enable );
+    bool BuyBoat( const Castle & castle );
     void ThievesGuild( const bool oracle );
     void GameInfo();
 

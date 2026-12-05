@@ -24,20 +24,26 @@
 #include "heroes_base.h"
 
 #include <algorithm>
+#include <limits>
 #include <cassert>
 #include <vector>
 
 #include "army.h"
 #include "army_troop.h"
 #include "artifact_info.h"
+#include "battle_arena.h"
 #include "castle.h"
 #include "heroes.h"
+#include "game.h"
+#include "save_format_version.h"
 #include "kingdom.h"
 #include "maps.h"
 #include "maps_tiles.h"
 #include "monster.h"
 #include "mp2.h"
 #include "race.h"
+#include "rand.h"
+#include "scenario_rules.h"
 #include "serialize.h"
 #include "spell_info.h"
 #include "tools.h"
@@ -50,11 +56,11 @@ HeroBase::HeroBase( const int type, const int race )
     LoadDefaults( type, race );
 }
 
-void HeroBase::LoadDefaults( const int type, const int race )
+void HeroBase::LoadDefaults( const int type, const int race, const fheroes2ex::HeroClass * profile )
 {
     if ( Race::ALL & race ) {
         // fixed default primary skills
-        Skill::Primary::LoadDefaults( type, race );
+        Skill::Primary::LoadDefaults( type, race, profile ? &profile->properties : nullptr );
 
         // fixed default spell
         switch ( type ) {
@@ -62,14 +68,14 @@ void HeroBase::LoadDefaults( const int type, const int race )
             // force add spell book
             SpellBookActivate();
 
-            const Spell spell = Skill::Primary::GetInitialSpell( race );
+            const Spell spell = Skill::Primary::GetInitialSpell( race, profile ? &profile->properties : nullptr );
             if ( spell.isValid() )
                 _spellBook.Append( spell );
             break;
         }
 
         case HeroBase::HEROES: {
-            const Spell spell = Skill::Primary::GetInitialSpell( race );
+            const Spell spell = Skill::Primary::GetInitialSpell( race, profile ? &profile->properties : nullptr );
             if ( spell.isValid() ) {
                 SpellBookActivate();
                 _spellBook.Append( spell );
@@ -81,6 +87,12 @@ void HeroBase::LoadDefaults( const int type, const int race )
             break;
         }
     }
+}
+
+const char * HeroBase::getClassName() const
+{
+    const auto * profile = getHeroClass();
+    return profile ? profile->name.c_str() : Race::String( GetRace() );
 }
 
 bool HeroBase::isCaptain() const
@@ -109,6 +121,10 @@ bool HeroBase::isPotentSpellcaster() const
         case Spell::SUMMONEELEMENT:
         case Spell::SUMMONFELEMENT:
         case Spell::SUMMONWELEMENT:
+        case Spell::SUMMONGENIES:
+        case Spell::SUMMONGENIE:
+        case Spell::PHANTOMARCHER:
+        case Spell::PHANTOMARCHERS:
         case Spell::MIRRORIMAGE:
             return true;
         case Spell::COLDRAY:
@@ -178,21 +194,123 @@ SpellStorage HeroBase::getAllSpells() const
 
     SpellStorage storage;
 
-    storage.Append( _spellBook );
+    for ( const Spell & spell : _spellBook ) {
+        if ( HaveSpell( spell, true ) ) {
+            storage.Append( spell );
+        }
+    }
     storage.Append( _bagArtifacts );
 
     return storage;
 }
 
-bool HeroBase::HaveSpell( const Spell & spell, const bool skipBag /* = false */ ) const
+int HeroBase::getArtifactSecondarySkillLevel( const int skill ) const
 {
-    return HaveSpellBook() && ( _spellBook.isPresentSpell( spell ) || ( !skipBag && _bagArtifacts.ContainSpell( spell.GetID() ) ) );
+    if ( skill == Skill::Secondary::NECROMANCY && hasArtifact( Artifact::BLACK_COWL ) ) return Skill::Level::EXPERT;
+    if ( hasArtifact( Artifact::WINGED_SANDALS )
+         && ( skill == Skill::Secondary::LOGISTICS || skill == Skill::Secondary::PATHFINDING || skill == Skill::Secondary::NAVIGATION ) ) return Skill::Level::EXPERT;
+    if ( hasArtifact( Artifact::SIEGE_MASTERS_ARSENAL )
+         && ( skill == Skill::Secondary::BALLISTICS || skill == Skill::Secondary::ARCHERY ) ) return Skill::Level::EXPERT;
+    return Skill::Level::NONE;
 }
 
-void HeroBase::AppendSpellToBook( const Spell & spell, const bool withoutWisdom /* = false */ )
+double HeroBase::getArmyStrengthMultiplier() const
 {
-    if ( withoutWisdom || CanLearnSpell( spell ) ) {
-        _spellBook.Append( spell );
+    double multiplier = 1;
+    for ( const auto & artifact : _bagArtifacts ) {
+        multiplier = std::max( multiplier, artifact.getArmyStrengthMultiplier() );
+    }
+    return multiplier;
+}
+
+int HeroBase::getNecromancyCreatureId() const
+{
+    return hasArtifact( Artifact::BLACK_COWL ) ? Monster::GHOST : Monster::SKELETON;
+}
+
+Troop HeroBase::raiseSwordTroops( const uint64_t casualtyHitPoints )
+{
+    std::vector<int> choices;
+    for ( const auto & [artifact, creature] : { std::pair{ Artifact::ARMAGEDDONS_BLADE, Monster::PHOENIX },
+                                             std::pair{ Artifact::SWORD_OF_FROST, Monster::FROST_WYRM } } ) {
+        if ( fheroes2ex::ScenarioRules::get().isUnitEnabled( creature ) && hasArtifact( artifact ) && GetArmy().CanJoinTroop( creature )
+             && casualtyHitPoints >= Monster( creature ).GetHitPoints() ) {
+            choices.push_back( creature );
+        }
+    }
+    if ( choices.empty() ) return {};
+    const int creature = choices.size() == 1 ? choices.front() : Rand::Get( choices );
+    const uint32_t count = static_cast<uint32_t>( std::min<uint64_t>( casualtyHitPoints / Monster( creature ).GetHitPoints(), std::numeric_limits<uint32_t>::max() ) );
+    return GetArmy().JoinTroop( creature, count, false ) ? Troop( creature, count ) : Troop();
+}
+
+uint32_t HeroBase::raiseNecromancyTroops( const uint32_t enemyTroopsKilled )
+{
+    const int creature = getNecromancyCreatureId();
+    Army & army = GetArmy();
+    if ( enemyTroopsKilled == 0 || getEffectiveSecondarySkillLevel( Skill::Secondary::NECROMANCY ) == Skill::Level::NONE
+         || ( army.isFullHouse() && !army.HasMonster( creature ) ) ) return 0;
+    const uint32_t count = static_cast<uint32_t>( std::max<uint64_t>( static_cast<uint64_t>( enemyTroopsKilled ) * Skill::GetNecromancyPercent( *this ) / 100, 1 ) );
+    return army.JoinTroop( creature, count, false ) ? count : 0;
+}
+
+int HeroBase::getEffectiveSecondarySkillLevel( const int skill ) const
+{
+    return std::max( GetLevelSkill( skill ), getArtifactSecondarySkillLevel( skill ) );
+}
+
+bool HeroBase::hasEmpoweredArmageddon() const
+{
+    if ( !hasArtifact( Artifact::ARMAGEDDONS_BLADE ) ) return false;
+    const auto * arena = Battle::GetArena();
+    if ( arena && arena->getCommander( GetColor() ) == this ) {
+        const auto * enemy = arena->getEnemyCommander( GetColor() );
+        if ( enemy && enemy->hasArtifact( Artifact::SWORD_OF_FROST ) ) return false;
+    }
+    return true;
+}
+
+uint32_t HeroBase::getBattleSpellCostReduction() const
+{
+    const auto * arena = Battle::GetArena();
+    return arena ? arena->getSpellCostReduction( *this ) : 0;
+}
+
+bool HeroBase::HaveSpell( const Spell & spell, const bool skipBag /* = false */ ) const
+{
+    if ( !HaveSpellBook() ) {
+        return false;
+    }
+
+    if ( spell.isSpellGroup() ) {
+        bool anyAvailable = false;
+        for ( const Spell & variant : spell.variants() ) {
+            anyAvailable = true;
+            if ( !HaveSpell( variant, skipBag ) ) {
+                return false;
+            }
+        }
+        return anyAvailable;
+    }
+
+    const bool learned = _spellBook.isPresentSpell( spell );
+    return learned || ( !skipBag && ( _bagArtifacts.ContainSpell( spell.GetID() )
+                                    || ( spell.learningSpell() != spell && _bagArtifacts.ContainSpell( spell.learningSpell().GetID() ) ) ) );
+}
+
+void HeroBase::AppendSpellToBook( const Spell & spell, const bool withoutWisdom )
+{
+    const Spell learningSpell = spell.learningSpell();
+    if ( !withoutWisdom && !CanLearnSpell( learningSpell ) ) {
+        return;
+    }
+    if ( learningSpell.isSpellGroup() ) {
+        for ( const Spell & variant : learningSpell.variants() ) {
+            _spellBook.Append( variant );
+        }
+    }
+    else {
+        _spellBook.Append( learningSpell );
     }
 }
 
@@ -378,6 +496,12 @@ double HeroBase::GetMagicStrategicValue( const double armyStrength ) const
 
 bool HeroBase::CanCastSpell( const Spell & spell, std::string * res /* = nullptr */ ) const
 {
+    if ( spell.isSpellGroup() ) {
+        if ( res ) {
+            *res = _( "Choose an elemental variant from your spellbook." );
+        }
+        return false;
+    }
     if ( !HaveSpellBook() ) {
         if ( res ) {
             // This should not happen for a human-controlled hero (for which this method is usually called with the non-null res)
@@ -416,6 +540,14 @@ bool HeroBase::CanCastSpell( const Spell & spell, std::string * res /* = nullptr
             assert( 0 );
             if ( res != nullptr ) {
                 *res = _( "Only heroes can cast this spell." );
+            }
+            return false;
+        }
+
+        const auto limit = fheroes2ex::ScenarioRules::get().spellCastLimit( spell.GetID(), world.w() );
+        if ( limit && hero->getDimensionDoorUses() >= *limit ) {
+            if ( res ) {
+                *res = _( "This hero has used all casts of this spell for today." );
             }
             return false;
         }
@@ -547,6 +679,13 @@ bool HeroBase::CanCastSpell( const Spell & spell, std::string * res /* = nullptr
             }
         }
 
+        if ( spell == Spell::CLAIRVOYANCE && hero->hasClairvoyance() ) {
+            if ( res != nullptr ) {
+                *res = _( "This spell is already in effect." );
+            }
+            return false;
+        }
+
         if ( spell == Spell::VISIONS ) {
             const MapsIndexes monsters = Maps::getVisibleMonstersAroundHero( *hero );
             if ( monsters.empty() ) {
@@ -597,26 +736,57 @@ bool HeroBase::CanCastSpell( const Spell & spell, std::string * res /* = nullptr
 
 void HeroBase::SpellCasted( const Spell & spell )
 {
+    if ( spell == Spell::DIMENSIONDOOR && isHeroes() ) {
+        auto * hero = dynamic_cast<Heroes *>( this );
+        hero->setDimensionDoorUsage( hero->getDimensionDoorUses() + 1 );
+    }
     _spellPoints -= std::min( spell.spellPoints( this ), _spellPoints );
     _movePoints -= std::min( spell.movePoints(), _movePoints );
 }
 
 bool HeroBase::CanLearnSpell( const Spell & spell ) const
 {
+    if ( !spell.isValid() ) {
+        return false;
+    }
+
     const int wisdom = GetLevelSkill( Skill::Secondary::WISDOM );
 
     return ( ( 4 < spell.Level() && Skill::Level::EXPERT == wisdom ) || ( 4 == spell.Level() && Skill::Level::ADVANCED <= wisdom )
              || ( 3 == spell.Level() && Skill::Level::BASIC <= wisdom ) || 3 > spell.Level() );
 }
 
+bool HeroBase::canLearnSpellFromPyramid( const Spell & spell, const bool manuallyAssigned ) const
+{
+    return spell.isValid() && HaveSpellBook() && GetLevelSkill( Skill::Secondary::WISDOM ) == Skill::Level::EXPERT
+           && ( manuallyAssigned || fheroes2ex::ScenarioRules::get().isSpellPyramidAllowed( spell.GetID() ) );
+}
+
+bool HeroBase::learnSpellFromPyramid( const Spell & spell, const bool manuallyAssigned )
+{
+    if ( !canLearnSpellFromPyramid( spell, manuallyAssigned ) ) {
+        return false;
+    }
+    const Spell learningSpell = spell.learningSpell();
+    const std::vector<Spell> spells = learningSpell.isSpellGroup() ? learningSpell.variants() : std::vector<Spell>{ learningSpell };
+    for ( const Spell & learned : spells ) {
+        if ( manuallyAssigned || !fheroes2ex::ScenarioRules::get().isSpellBanned( learned.GetID() ) ) {
+            _spellBook.Append( learned );
+        }
+    }
+    return true;
+}
+
 OStreamBase & operator<<( OStreamBase & stream, const HeroBase & hero )
 {
-    return stream << static_cast<const Skill::Primary &>( hero ) << static_cast<const MapPosition &>( hero ) << hero.modes << hero._spellPoints << hero._movePoints
-                  << hero._spellBook << hero._bagArtifacts;
+    stream << static_cast<const Skill::Primary &>( hero ) << static_cast<const MapPosition &>( hero ) << hero.modes << hero._spellPoints << hero._movePoints
+           << hero._spellBook << hero._bagArtifacts;
+    return stream;
 }
 
 IStreamBase & operator>>( IStreamBase & stream, HeroBase & hero )
 {
-    return stream >> static_cast<Skill::Primary &>( hero ) >> static_cast<MapPosition &>( hero ) >> hero.modes >> hero._spellPoints >> hero._movePoints >> hero._spellBook
-           >> hero._bagArtifacts;
+    stream >> static_cast<Skill::Primary &>( hero ) >> static_cast<MapPosition &>( hero ) >> hero.modes >> hero._spellPoints >> hero._movePoints >> hero._spellBook
+        >> hero._bagArtifacts;
+    return stream;
 }

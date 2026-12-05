@@ -25,10 +25,12 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "army.h"
+#include "building_trade.h"
 #include "army_bar.h"
 #include "army_troop.h"
 #include "audio.h"
@@ -218,7 +220,7 @@ namespace
 }
 
 Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionWindow, const bool openMageGuildWindow, const bool fade,
-                                                    const bool renderBackgroundDialog )
+                                                    const bool renderBackgroundDialog, const bool openWellWindow )
 {
     // Set the cursor image. This dialog does not require a cursor restorer. It is called from other dialogs that have the same cursor
     // or from the Game Area that will set the appropriate cursor after this dialog is closed.
@@ -268,6 +270,9 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
             return CastleDialogReturnValue::NextConstructionWindow;
         case ConstructionDialogResult::PrevConstructionWindow:
             return CastleDialogReturnValue::PreviousConstructionWindow;
+        case ConstructionDialogResult::GildStatue:
+            AudioManager::PlaySound( M82::BUILDTWN );
+            break;
         case ConstructionDialogResult::RecruitHero:
             hero = world.GetHero( *this );
             generateHeroImage( surfaceHero, hero );
@@ -279,9 +284,7 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                 break;
             }
 
-            if ( !BuyBuilding( build ) ) {
-                assert( 0 );
-            }
+            assert( isBuild( build ) ); // The confirmation dialog commits the purchase.
 
             AudioManager::PlaySound( M82::BUILDTWN );
             fadeBuilding.startFadeBuilding( build );
@@ -309,14 +312,20 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
         return CastleDialogReturnValue::DoNothing;
     };
 
-    if ( openConstructionWindow && isBuild( BUILD_CASTLE ) ) {
+    if ( openConstructionWindow ) {
         const CastleDialogReturnValue constructionResult = constructionDialogHandler();
         if ( constructionResult != CastleDialogReturnValue::DoNothing ) {
             return constructionResult;
         }
     }
-    else if ( openMageGuildWindow && isBuild( BUILD_MAGEGUILD ) ) {
+    else if ( openMageGuildWindow ) {
         const auto result = mageGuildDialogHandler( hero );
+        if ( result != CastleDialogReturnValue::DoNothing ) {
+            return result;
+        }
+    }
+    else if ( openWellWindow ) {
+        const auto result = _openWell();
         if ( result != CastleDialogReturnValue::DoNothing ) {
             return result;
         }
@@ -609,13 +618,16 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
             }
 
             // Get pressed hotkey.
-            const BuildingType hotKeyBuilding = getPressedBuildingHotkey();
+            BuildingType hotKeyBuilding = getPressedBuildingHotkey();
+            if ( hotKeyBuilding == BUILD_CASTLE && !isCastle() ) {
+                hotKeyBuilding = BUILD_TENT;
+            }
 
             // Interaction with buildings.
             // Animation queue starts from the lowest by Z-value buildings which means that they draw first and most likely overlap by the top buildings in the queue.
             // In this case we must revert the queue and finding the first suitable building.
             for ( auto it = cacheBuildings.crbegin(); it != cacheBuildings.crend(); ++it ) {
-                if ( !isBuild( it->id ) ) {
+                if ( !isBuild( it->id ) && !( it->id == BUILD_WELL && hotKeyBuilding == BUILD_WELL ) ) {
                     continue;
                 }
 
@@ -680,9 +692,10 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                         const fheroes2::ButtonRestorer exitRestorer( buttonExit );
 
                         const int32_t recruitMonsterWindowOffsetY = -65;
+                        std::optional<fheroes2::BuildingTrade> trade;
                         const Troop monsterToRecruit
-                            = Dialog::RecruitMonster( Monster( _race, monsterDwelling ), getMonstersInDwelling( it->id ), true, recruitMonsterWindowOffsetY );
-                        if ( Castle::RecruitMonster( monsterToRecruit ) ) {
+                            = Dialog::RecruitMonster( Monster( _race, monsterDwelling ), getMonstersInDwelling( it->id ), true, recruitMonsterWindowOffsetY, &trade );
+                        if ( Castle::RecruitMonster( monsterToRecruit, true, trade ? &*trade : nullptr ) ) {
                             needRedraw = true;
                         }
                     }
@@ -712,16 +725,10 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                         case BUILD_SHIPYARD: {
                             const fheroes2::ButtonRestorer exitRestorer( buttonExit );
 
-                            if ( Dialog::BuyBoat( AllowBuyBoat( true ) ) != Dialog::OK ) {
-                                break;
+                            if ( Dialog::BuyBoat( *this ) ) {
+                                fadeBuilding.startFadeBoat();
+                                needRedraw = true;
                             }
-
-                            if ( !BuyBoat() ) {
-                                assert( 0 );
-                            }
-
-                            fadeBuilding.startFadeBoat();
-                            needRedraw = true;
                             break;
                         }
 
@@ -733,7 +740,7 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                         }
 
                         case BUILD_WELL:
-                            _openWell();
+                            result = _openWell();
                             needRedraw = true;
                             break;
 
@@ -748,9 +755,7 @@ Castle::CastleDialogReturnValue Castle::OpenDialog( const bool openConstructionW
                                 break;
                             }
 
-                            if ( !BuyBuilding( BUILD_CASTLE ) ) {
-                                assert( 0 );
-                            }
+                            assert( isBuild( BUILD_CASTLE ) );
 
                             AudioManager::PlaySound( M82::BUILDTWN );
                             fadeBuilding.startFadeBuilding( BUILD_CASTLE );

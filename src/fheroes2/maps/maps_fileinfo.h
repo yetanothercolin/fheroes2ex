@@ -48,6 +48,16 @@ enum class GameVersion : int32_t
 
 namespace Maps
 {
+    // Save-browser metadata only; the map/FileInfo serialization remains unchanged.
+    struct SaveGrouping
+    {
+        std::string scenarioFile;
+        uint32_t seed{ 0 };
+        uint64_t campaignRun{ 0 };
+        int32_t campaign{ -1 }, chapter{ -1 };
+        bool hasSeed{ false }, isCampaign{ false };
+    };
+
     namespace Map_Format
     {
         struct BaseMapFormat;
@@ -237,6 +247,7 @@ namespace Maps
 
         // Timestamp of the save file, only relevant for save files
         uint32_t timestamp;
+        SaveGrouping saveGrouping;
 
         // Only for maps made by the original Editor.
         bool startWithHeroInFirstCastle;

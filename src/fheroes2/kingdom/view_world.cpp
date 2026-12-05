@@ -45,6 +45,7 @@
 #include "maps_tiles.h"
 #include "maps_tiles_helper.h"
 #include "mp2.h"
+#include "pal.h"
 #include "render_processor.h"
 #include "resource.h"
 #include "screen.h"
@@ -192,6 +193,10 @@ namespace
 
         CacheForMapWithResources() = delete;
 
+        explicit CacheForMapWithResources( std::vector<fheroes2::Image> images )
+            : cachedImages( std::move( images ) )
+        {}
+
         // Compute complete world map, and save it for all zoom levels
         explicit CacheForMapWithResources( const ViewWorldMode viewMode, Interface::GameArea & gameArea, const size_t zoomLevels )
         {
@@ -316,7 +321,7 @@ namespace
 
     void DrawObjectsIcons( const PlayerColor color, const ViewWorldMode mode, CacheForMapWithResources & cache )
     {
-        const bool revealAll = mode == ViewWorldMode::ViewAll;
+        const bool revealAll = mode == ViewWorldMode::ViewAll || mode == ViewWorldMode::Scry;
         const bool revealMines = revealAll || ( mode == ViewWorldMode::ViewMines );
         const bool revealHeroes = revealAll || ( mode == ViewWorldMode::ViewHeroes );
         const bool revealTowns = revealAll || ( mode == ViewWorldMode::ViewTowns );
@@ -346,14 +351,22 @@ namespace
         };
 
         // Render hero/artifact icon.
-        const auto renderIcon = [&cache]( const uint32_t icnIndex, const int32_t posX, const int32_t posY ) {
+        const auto renderIcon = [&cache]( const uint32_t icnIndex, const int32_t posX, const int32_t posY, const bool anonymous = false ) {
             for ( size_t zoomLevelId = 0; zoomLevelId < cache.getZoomLevels(); ++zoomLevelId ) {
                 const int32_t tileSize = tileSizePerZoomLevel[zoomLevelId];
                 const int32_t dstx = posX * tileSize + tileSize / 2;
                 const int32_t dsty = posY * tileSize + tileSize / 2;
 
                 const fheroes2::Sprite & sprite = Assets::getImage( icnPerZoomLevel[zoomLevelId], icnIndex );
-                fheroes2::Blit( sprite, cache.cachedImages[zoomLevelId], dstx - sprite.width() / 2, dsty - sprite.height() / 2 );
+                if ( anonymous ) {
+                    // Native hero icons occupy slots 7–12; slot 13 is a resource marker, not a neutral hero.
+                    fheroes2::Sprite neutralHero( sprite );
+                    fheroes2::ApplyPalette( neutralHero, PAL::GetPalette( PAL::PaletteType::GRAY ) );
+                    fheroes2::Blit( neutralHero, cache.cachedImages[zoomLevelId], dstx - neutralHero.width() / 2, dsty - neutralHero.height() / 2 );
+                }
+                else {
+                    fheroes2::Blit( sprite, cache.cachedImages[zoomLevelId], dstx - sprite.width() / 2, dsty - sprite.height() / 2 );
+                }
             }
         };
 
@@ -391,6 +404,31 @@ namespace
                 objectCount = ( objectTypes[0] == objectTypes[1] ) ? 1 : 2;
 
                 for ( uint32_t i = 0; i < objectCount; ++i ) {
+                    // A location is all Scry reveals through fog. Do not draw resource letters, owner colors, or town artwork.
+                    if ( mode == ViewWorldMode::Scry && tile.isFog( color ) ) {
+                        switch ( objectTypes[i] ) {
+                        case MP2::OBJ_HERO:
+                            renderIcon( 7, posX, posY, true );
+                            break;
+                        case MP2::OBJ_CASTLE:
+                            renderCastleFlags( 6, posX, posY );
+                            break;
+                        case MP2::OBJ_ALCHEMIST_LAB:
+                        case MP2::OBJ_MINE:
+                        case MP2::OBJ_SAWMILL:
+                            renderIcon( 6, posX, posY );
+                            break;
+                        case MP2::OBJ_RESOURCE:
+                            renderIcon( 13, posX, posY );
+                            break;
+                        case MP2::OBJ_ARTIFACT:
+                            renderIcon( 14, posX, posY );
+                            break;
+                        default:
+                            break;
+                        }
+                        continue;
+                    }
                     switch ( objectTypes[i] ) {
                     case MP2::OBJ_HERO: {
                         if ( revealHeroes || !tile.isFog( color ) ) {
@@ -463,6 +501,7 @@ namespace
     {
         switch ( mode ) {
         case ViewWorldMode::ViewAll:
+        case ViewWorldMode::Scry:
             return evil ? ICN::EVIW_ALL : ICN::VIEW_ALL;
         case ViewWorldMode::ViewArtifacts:
             return evil ? ICN::EVIWRTFX : ICN::VIEWRTFX;
@@ -586,6 +625,16 @@ fheroes2::Rect ViewWorld::ZoomROIs::GetROIinTiles() const
     return result;
 }
 
+std::vector<fheroes2::Image> ViewWorld::renderMapImages( const PlayerColor color, const ViewWorldMode mode, Interface::GameArea & gameArea,
+                                                       const size_t zoomLevels, const bool renderObjectIcons )
+{
+    CacheForMapWithResources cache( mode, gameArea, zoomLevels );
+    if ( renderObjectIcons ) {
+        DrawObjectsIcons( color, mode, cache );
+    }
+    return std::move( cache.cachedImages );
+}
+
 void ViewWorld::ViewWorldWindow( const PlayerColor color, const ViewWorldMode mode, Interface::BaseInterface & interface )
 {
     fheroes2::Display & display = fheroes2::Display::instance();
@@ -649,12 +698,8 @@ void ViewWorld::ViewWorldWindow( const PlayerColor color, const ViewWorldMode mo
 
     ZoomROIs currentROI( zoomLevel, viewCenterInPixels, visibleScreenInPixels, zoomLevels );
 
-    CacheForMapWithResources cache( mode, gameArea, zoomLevels );
-
-    if ( !interface.isEditor() ) {
-        DrawObjectsIcons( color, mode, cache );
-    }
-    else if ( display.height() == fheroes2::Display::DEFAULT_HEIGHT ) {
+    CacheForMapWithResources cache( renderMapImages( color, mode, gameArea, zoomLevels, !interface.isEditor() ) );
+    if ( interface.isEditor() && display.height() == fheroes2::Display::DEFAULT_HEIGHT ) {
         // Fix borders for Editor if screen height is 480 pixels.
         const fheroes2::Sprite & borderSprite = Assets::getImage( isEvilInterface ? ICN::ADVBORDE : ICN::ADVBORD, 0 );
 

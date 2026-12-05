@@ -237,6 +237,8 @@ public:
     // bonus (for example, a Crystal Ball)
     bool IsTileVisibleFromCrystalBall( const int32_t dest ) const;
 
+    bool isIdentifyHeroActive() const;
+
     void addMonstersUnderVisionSpell( const std::vector<int32_t> & monsters )
     {
         for ( const int32_t monsterIndex : monsters ) {
@@ -249,10 +251,7 @@ public:
         _monstersUnderVision.emplace( monsterIndex );
     }
 
-    bool isMonsterUnderVisionSpell( const int32_t monsterIndex ) const
-    {
-        return _monstersUnderVision.count( monsterIndex ) > 0;
-    }
+    bool isMonsterUnderVisionSpell( const int32_t monsterIndex ) const;
 
     static uint32_t GetMaxHeroes();
 

@@ -98,6 +98,7 @@
     <ClCompile Include="src\fheroes2\dialog\dialog_language_selection.cpp" />
     <ClCompile Include="src\fheroes2\dialog\dialog_levelup.cpp" />
     <ClCompile Include="src\fheroes2\dialog\dialog_marketplace.cpp" />
+    <ClCompile Include="src\fheroes2\dialog\dialog_building_trade.cpp" />
     <ClCompile Include="src\fheroes2\dialog\dialog_quickinfo.cpp" />
     <ClCompile Include="src\fheroes2\dialog\dialog_random_map_generator.cpp" />
     <ClCompile Include="src\fheroes2\dialog\dialog_recruit.cpp" />
@@ -154,6 +155,12 @@
     <ClCompile Include="src\fheroes2\game\game_tools.cpp" />
     <ClCompile Include="src\fheroes2\game\game_video.cpp" />
     <ClCompile Include="src\fheroes2\game\highscores.cpp" />
+    <ClCompile Include="src\fheroes2\game\rules_yaml.cpp" />
+    <ClCompile Include="src\fheroes2\game\ruleset_catalog.cpp" />
+    <ClCompile Include="src\fheroes2\game\save_browser.cpp" />
+    <ClCompile Include="src\fheroes2\dialog\dialog_save_browser.cpp" />
+    <ClCompile Include="src\fheroes2\dialog\dialog_ruleset.cpp" />
+    <ClCompile Include="src\fheroes2\game\scenario_rules.cpp" />
     <ClCompile Include="src\fheroes2\gui\cursor.cpp" />
     <ClCompile Include="src\fheroes2\gui\interface_base.cpp" />
     <ClCompile Include="src\fheroes2\gui\interface_border.cpp" />
@@ -189,6 +196,7 @@
     <ClCompile Include="src\fheroes2\gui\ui_window.cpp" />
     <ClCompile Include="src\fheroes2\h2d\h2d.cpp" />
     <ClCompile Include="src\fheroes2\heroes\direction.cpp" />
+    <ClCompile Include="src\fheroes2\heroes\hero_class.cpp" />
     <ClCompile Include="src\fheroes2\heroes\heroes.cpp" />
     <ClCompile Include="src\fheroes2\heroes\heroes_action.cpp" />
     <ClCompile Include="src\fheroes2\heroes\heroes_base.cpp" />
@@ -211,6 +219,7 @@
     <ClCompile Include="src\fheroes2\kingdom\puzzle.cpp" />
     <ClCompile Include="src\fheroes2\kingdom\race.cpp" />
     <ClCompile Include="src\fheroes2\kingdom\resource_trading.cpp" />
+    <ClCompile Include="src\fheroes2\kingdom\building_trade.cpp" />
     <ClCompile Include="src\fheroes2\kingdom\speed.cpp" />
     <ClCompile Include="src\fheroes2\kingdom\view_world.cpp" />
     <ClCompile Include="src\fheroes2\kingdom\week.cpp" />
@@ -235,6 +244,7 @@
     <ClCompile Include="src\fheroes2\monster\monster_anim.cpp" />
     <ClCompile Include="src\fheroes2\monster\monster_info.cpp" />
     <ClCompile Include="src\fheroes2\resource\artifact.cpp" />
+    <ClCompile Include="src\fheroes2\resource\artifact_art.cpp" />
     <ClCompile Include="src\fheroes2\resource\artifact_info.cpp" />
     <ClCompile Include="src\fheroes2\resource\artifact_ultimate.cpp" />
     <ClCompile Include="src\fheroes2\resource\resource.cpp" />
@@ -376,6 +386,13 @@
     <ClInclude Include="src\fheroes2\game\game_video.h" />
     <ClInclude Include="src\fheroes2\game\game_video_type.h" />
     <ClInclude Include="src\fheroes2\game\highscores.h" />
+    <ClInclude Include="src\fheroes2\game\rules_yaml.h" />
+    <ClInclude Include="src\fheroes2\game\ruleset_catalog.h" />
+    <ClInclude Include="src\fheroes2\game\save_browser.h" />
+    <ClInclude Include="src\fheroes2\dialog\dialog_save_browser.h" />
+    <ClInclude Include="src\fheroes2\dialog\dialog_ruleset.h" />
+    <ClInclude Include="src\fheroes2\dialog\dialog_building_trade.h" />
+    <ClInclude Include="src\fheroes2\game\scenario_rules.h" />
     <ClInclude Include="src\fheroes2\gui\cursor.h" />
     <ClInclude Include="src\fheroes2\gui\interface_base.h" />
     <ClInclude Include="src\fheroes2\gui\interface_border.h" />
@@ -413,6 +430,7 @@
     <ClInclude Include="src\fheroes2\gui\ui_window.h" />
     <ClInclude Include="src\fheroes2\h2d\h2d.h" />
     <ClInclude Include="src\fheroes2\heroes\direction.h" />
+    <ClInclude Include="src\fheroes2\heroes\hero_class.h" />
     <ClInclude Include="src\fheroes2\heroes\heroes.h" />
     <ClInclude Include="src\fheroes2\heroes\heroes_base.h" />
     <ClInclude Include="src\fheroes2\heroes\heroes_indicator.h" />
@@ -431,6 +449,7 @@
     <ClInclude Include="src\fheroes2\kingdom\puzzle.h" />
     <ClInclude Include="src\fheroes2\kingdom\race.h" />
     <ClInclude Include="src\fheroes2\kingdom\resource_trading.h" />
+    <ClInclude Include="src\fheroes2\kingdom\building_trade.h" />
     <ClInclude Include="src\fheroes2\kingdom\speed.h" />
     <ClInclude Include="src\fheroes2\kingdom\view_world.h" />
     <ClInclude Include="src\fheroes2\kingdom\week.h" />

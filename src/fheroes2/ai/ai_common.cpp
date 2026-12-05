@@ -25,6 +25,9 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
+#include <numeric>
+#include <set>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -34,6 +37,7 @@
 
 #include "army.h"
 #include "army_troop.h"
+#include "ai_planner.h"
 #include "artifact_ultimate.h"
 #include "castle.h"
 #include "color.h"
@@ -52,6 +56,8 @@
 #include "puzzle.h"
 #include "resource.h"
 #include "resource_trading.h"
+#include "scenario_rules.h"
+#include "race.h"
 #include "world.h"
 
 bool AI::BuildIfPossible( Castle & castle, const BuildingType building )
@@ -203,15 +209,173 @@ void AI::OptimizeTroopsOrder( Army & army )
     }
 }
 
-void AI::transferSlowestTroopsToGarrison( Heroes * hero, Castle * castle )
+namespace
+{
+    double rawArmyStrength( const Troops & troops )
+    {
+        double strength = 0;
+        for ( size_t i = 0; i < troops.Size(); ++i ) {
+            const Troop * troop = troops.GetTroop( i );
+            if ( troop && troop->isValid() ) strength += Monster( troop->GetID() ).GetMonsterStrength() * troop->GetCount();
+        }
+        return strength;
+    }
+
+    double heroArmyWeight( const Heroes & hero, const double strength, const double threshold )
+    {
+        if ( hero.getAIRole() <= Heroes::Role::COURIER && strength < threshold ) return 0.05;
+        const double role = hero.getAIRole() == Heroes::Role::CHAMPION ? 1.5 : hero.getAIRole() == Heroes::Role::FIGHTER ? 1.25 : 1.0;
+        return role * ( 1.0 + std::clamp( hero.getStatsValue(), 0, 100 ) / 100.0 );
+    }
+
+    // The value of another unit decays exponentially above the large-army threshold.
+    // Integrate the marginal value directly to avoid subtracting two nearly equal totals.
+    double additionalArmyUtility( const double from, const double to, const double threshold, const double scale )
+    {
+        const double linear = std::max( 0.0, std::min( to, threshold ) - from );
+        const double start = std::max( from, threshold );
+        return linear + ( to > start ? scale * std::exp( -( start - threshold ) / scale ) * -std::expm1( -( to - start ) / scale ) : 0.0 );
+    }
+
+    struct HeroArmyTransferPlan
+    {
+        bool ordinary{ true };
+        double value{ 0 };
+        std::vector<std::pair<size_t, uint32_t>> moves;
+    };
+
+    HeroArmyTransferPlan planHeroArmyTransfer( const Heroes & giver, const Heroes & taker )
+    {
+        HeroArmyTransferPlan plan;
+        const auto & policy = fheroes2ex::ScenarioRules::get().armyConsolidation();
+        plan.value = taker.GetArmy().getReinforcementValue( giver.GetArmy() );
+        if ( !policy.enabled || !giver.isControlAI() || !taker.isControlAI() || giver.GetColor() != taker.GetColor() ) return plan;
+        const double giverStrength = rawArmyStrength( giver.GetArmy() );
+        const double takerStrength = rawArmyStrength( taker.GetArmy() );
+        const double baseThreshold = std::max( AI::largeArmyThreshold( giver ), AI::largeArmyThreshold( taker ) );
+        if ( std::max( giverStrength, takerStrength ) < baseThreshold ) return plan;
+
+        // Small couriers/scouts do not set the kingdom's army-strength reference.
+        // An already oversized starting army is never split just to create a peer.
+        std::set<const Heroes *> substantial;
+        for ( const Heroes * hero : giver.GetKingdom().GetHeroes() ) {
+            if ( hero && hero->GetColor() == giver.GetColor() && rawArmyStrength( hero->GetArmy() ) >= baseThreshold ) substantial.insert( hero );
+        }
+        if ( giverStrength >= baseThreshold ) substantial.insert( &giver );
+        if ( takerStrength >= baseThreshold ) substantial.insert( &taker );
+        if ( substantial.size() < 2 ) return plan;
+
+        double threshold = baseThreshold;
+        const double knownEnemy = AI::Planner::Get().knownEnemyHeroStrength( taker );
+        const double strongestArmy = std::max( giver.GetArmy().GetStrength(), taker.GetArmy().GetStrength() );
+        if ( knownEnemy > 0 && knownEnemy * 100 >= strongestArmy * policy.challengingEnemyPercent ) {
+            const double heroMultiplier = std::max( 1.0, taker.GetArmy().GetStrength() / std::max( 1.0, takerStrength ) );
+            threshold = std::max( threshold, knownEnemy * policy.desiredAdvantagePercent / 100.0 / heroMultiplier );
+        }
+        const double scale = threshold * 100.0 / policy.decayPercent;
+        const double takerWeight = heroArmyWeight( taker, takerStrength, baseThreshold );
+        const double giverWeight = heroArmyWeight( giver, giverStrength, baseThreshold );
+        const auto marginal = [&]( const double amount ) {
+            return std::log( takerWeight / giverWeight ) - std::max( 0.0, takerStrength + amount - threshold ) / scale
+                   + std::max( 0.0, giverStrength - amount - threshold ) / scale;
+        };
+        plan.ordinary = false;
+        plan.value = 0;
+        if ( marginal( 0 ) <= 0 ) return plan;
+        // Native pooling leaves about 5% of the combined force with the giver.
+        // For a tiny courier this could take troops out of an oversized recipient.
+        // Use an incoming-only transfer in that case instead.
+        if ( marginal( giverStrength ) >= 0 && giverStrength >= takerStrength / 10 ) {
+            plan.ordinary = true;
+            plan.value = taker.GetArmy().getReinforcementValue( giver.GetArmy() );
+            return plan;
+        }
+        double low = 0, high = giverStrength;
+        for ( int i = 0; i < 48; ++i ) {
+            const double middle = ( low + high ) / 2;
+            if ( marginal( middle ) > 0 ) low = middle;
+            else high = middle;
+        }
+        double budget = low;
+        Troops projectedTaker( taker.GetArmy() ), projectedGiver( giver.GetArmy() );
+        std::vector<size_t> slots( projectedGiver.Size() );
+        std::iota( slots.begin(), slots.end(), 0 );
+        std::stable_sort( slots.begin(), slots.end(), [&]( const size_t left, const size_t right ) {
+            return projectedGiver.GetTroop( left )->GetStrength() > projectedGiver.GetTroop( right )->GetStrength();
+        } );
+        double transferred = 0;
+        for ( const size_t slot : slots ) {
+            Troop * troop = projectedGiver.GetTroop( slot );
+            if ( !troop->isValid() ) continue;
+            const double unitStrength = Monster( troop->GetID() ).GetMonsterStrength();
+            if ( unitStrength <= 0 ) continue;
+            uint32_t count = static_cast<uint32_t>( std::min<double>( troop->GetCount(), std::floor( budget / unitStrength + 1e-9 ) ) );
+            if ( projectedGiver.GetOccupiedSlotCount() == 1 && count == troop->GetCount() ) --count;
+            if ( count == 0 || !projectedTaker.JoinTroop( troop->GetMonster(), count, false ) ) continue;
+            troop->SetCount( troop->GetCount() - count );
+            plan.moves.emplace_back( slot, count );
+            transferred += unitStrength * count;
+            budget = std::max( 0.0, budget - unitStrength * count );
+        }
+        plan.value = takerWeight * additionalArmyUtility( takerStrength, takerStrength + transferred, threshold, scale )
+                     - giverWeight * additionalArmyUtility( giverStrength - transferred, giverStrength, threshold, scale );
+        if ( plan.value <= 1e-7 ) {
+            plan.value = 0;
+            plan.moves.clear();
+        }
+        return plan;
+    }
+}
+
+double AI::largeArmyThreshold( const Heroes & hero )
+{
+    const int race = hero.GetRace();
+    double weeklyStrength = 0;
+    for ( const uint32_t dwelling : { DWELLING_MONSTER1, DWELLING_MONSTER2, DWELLING_MONSTER3, DWELLING_MONSTER4, DWELLING_MONSTER5, DWELLING_MONSTER6 } ) {
+        if ( fheroes2ex::ScenarioRules::get().isBuildingBanned( race, dwelling ) ) continue;
+        Monster monster( race, dwelling );
+        if ( !monster.isValid() ) continue;
+        while ( monster.isAllowUpgrade() && !fheroes2ex::ScenarioRules::get().isBuildingBanned( race, monster.GetUpgrade().GetDwelling() ) ) monster = monster.GetUpgrade();
+        const uint32_t growth = monster.GetGrown() + Castle::GetGrownWell() + ( dwelling == DWELLING_MONSTER1 ? Castle::GetGrownWel2() : 0 );
+        weeklyStrength += monster.GetMonsterStrength() * growth;
+    }
+    return std::max( 1.0, weeklyStrength ) * fheroes2ex::ScenarioRules::get().armyConsolidation().thresholdWeeks;
+}
+
+double AI::heroArmyTransferValue( const Heroes & giver, const Heroes & taker )
+{
+    return planHeroArmyTransfer( giver, taker ).value;
+}
+
+void AI::transferHeroArmy( Heroes & giver, Heroes & taker )
+{
+    const auto plan = planHeroArmyTransfer( giver, taker );
+    if ( plan.ordinary ) {
+        taker.GetArmy().JoinStrongestFromArmy( giver.GetArmy() );
+        return;
+    }
+    for ( const auto & [slot, count] : plan.moves ) {
+        Troop * troop = giver.GetArmy().GetTroop( slot );
+        if ( taker.GetArmy().JoinTroop( troop->GetMonster(), count, false ) ) {
+            if ( count == troop->GetCount() ) troop->Reset();
+            else troop->SetCount( troop->GetCount() - count );
+        }
+        else assert( 0 ); // The matching preview already verified the available slots.
+    }
+}
+
+bool AI::transferSlowestTroopsToGarrison( Heroes * hero, Castle * castle, const uint32_t minimumGain )
 {
     assert( hero != nullptr && castle != nullptr );
 
     Army & army = hero->GetArmy();
     Army & garrison = castle->GetArmy();
 
-    // Make efforts to get free slots in the garrison to move troops there
-    garrison.MergeSameMonsterTroops();
+    // Do not bypass the field-army policy by parking huge forces for a movement bonus.
+    // Actual garrison reinforcement and emergency castle defense remain unchanged.
+    if ( fheroes2ex::ScenarioRules::get().armyConsolidation().enabled && rawArmyStrength( army ) >= largeArmyThreshold( *hero ) ) {
+        return false;
+    }
 
     std::vector<Troop *> armyTroops;
     armyTroops.reserve( army.Size() );
@@ -232,10 +396,26 @@ void AI::transferSlowestTroopsToGarrison( Heroes * hero, Castle * castle )
     // Move the slowest units first
     std::sort( armyTroops.begin(), armyTroops.end(), Army::SlowestTroop );
 
-    // At least one of the fastest units should remain in the hero's army
-    armyTroops.pop_back();
+    const uint32_t currentMovement = hero->GetMaxMovePoints( false );
+    const uint64_t targetMovement = static_cast<uint64_t>( currentMovement ) + std::max( 1U, minimumGain );
+    uint32_t bestMovement = currentMovement;
+    size_t transferCount = 0;
+    for ( size_t i = 1; i < armyTroops.size(); ++i ) {
+        const uint32_t movement = hero->getMaxLandMovePoints( armyTroops[i]->GetSpeed() );
+        if ( movement >= targetMovement && movement >= bestMovement ) {
+            bestMovement = movement;
+            transferCount = i;
+        }
+    }
+    if ( transferCount == 0 ) {
+        return false;
+    }
 
-    for ( Troop * troop : armyTroops ) {
+    const Troops garrisonBackup{ garrison.getTroops() };
+    const Troops armyBackup{ army.getTroops() };
+    garrison.MergeSameMonsterTroops();
+    for ( size_t i = 0; i < transferCount; ++i ) {
+        Troop * troop = armyTroops[i];
         if ( !garrison.JoinTroop( *troop ) ) {
             break;
         }
@@ -243,7 +423,13 @@ void AI::transferSlowestTroopsToGarrison( Heroes * hero, Castle * castle )
         troop->Reset();
     }
 
-    assert( army.isValid() );
+    if ( hero->GetMaxMovePoints( false ) >= targetMovement ) {
+        return true;
+    }
+
+    garrison.Assign( garrisonBackup );
+    army.Assign( armyBackup );
+    return false;
 }
 
 std::optional<Funds> AI::calculateMarketplaceTransaction( const Kingdom & kingdom, const Funds & fundsToObtain )

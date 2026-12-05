@@ -30,8 +30,12 @@ class Spell;
 
 namespace fheroes2
 {
+    uint32_t getEffectiveSpellPower( const Spell & spell, uint32_t power, const HeroBase * hero );
+    uint32_t applyElementalArtifactDamageBonuses( const Spell & spell, uint32_t damage, const HeroBase * hero );
+
     uint32_t getSpellDamage( const Spell & spell, const uint32_t spellPower, const HeroBase * hero );
 
+    uint32_t getSummoningSpellEffect( uint32_t value, const HeroBase * hero );
     uint32_t getSummonMonsterCount( const Spell & spell, const uint32_t spellPower, const HeroBase * hero );
 
     uint32_t getHPRestorePoints( const Spell & spell, const uint32_t spellPower, const HeroBase * hero );

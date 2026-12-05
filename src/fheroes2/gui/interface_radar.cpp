@@ -297,11 +297,12 @@ void Interface::Radar::RedrawObjects( const PlayerColorsSet playerColor, const V
         std::memset( radarImage, COLOR_BLACK, static_cast<size_t>( area.width ) * area.height );
     }
 
-    const bool revealMines = revealAll || ( flags == ViewWorldMode::ViewMines );
-    const bool revealHeroes = revealAll || ( flags == ViewWorldMode::ViewHeroes );
-    const bool revealTowns = revealAll || ( flags == ViewWorldMode::ViewTowns );
-    const bool revealArtifacts = revealAll || ( flags == ViewWorldMode::ViewArtifacts );
-    const bool revealResources = revealAll || ( flags == ViewWorldMode::ViewResources );
+    const bool scry = flags == ViewWorldMode::Scry;
+    const bool revealMines = revealAll || scry || ( flags == ViewWorldMode::ViewMines );
+    const bool revealHeroes = revealAll || scry || ( flags == ViewWorldMode::ViewHeroes );
+    const bool revealTowns = revealAll || scry || ( flags == ViewWorldMode::ViewTowns );
+    const bool revealArtifacts = revealAll || scry || ( flags == ViewWorldMode::ViewArtifacts );
+    const bool revealResources = revealAll || scry || ( flags == ViewWorldMode::ViewResources );
     const bool revealOnlyVisible = revealAll || ( flags == ViewWorldMode::OnlyVisible );
 
     const int32_t radarWidth = _map.width();
@@ -326,7 +327,22 @@ void Interface::Radar::RedrawObjects( const PlayerColorsSet playerColor, const V
             uint8_t fillColor = 0;
 
             const MP2::MapObjectType objectType = tile.getMainObjectType( revealOnlyVisible || revealHeroes );
-            switch ( objectType ) {
+            if ( scry && !visibleTile ) {
+                switch ( objectType ) {
+                case MP2::OBJ_HERO:
+                case MP2::OBJ_CASTLE:
+                case MP2::OBJ_ALCHEMIST_LAB:
+                case MP2::OBJ_MINE:
+                case MP2::OBJ_SAWMILL:
+                case MP2::OBJ_ARTIFACT:
+                case MP2::OBJ_RESOURCE:
+                    fillColor = COLOR_GRAY;
+                    break;
+                default:
+                    continue;
+                }
+            }
+            else switch ( objectType ) {
             case MP2::OBJ_HERO: {
                 if ( visibleTile || revealHeroes ) {
                     const Heroes * hero = world.GetHeroes( { x, y } );

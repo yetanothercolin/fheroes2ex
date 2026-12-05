@@ -312,6 +312,9 @@ namespace
 
         if ( isVisited ) {
             const Skill::Secondary & skill = getSecondarySkillFromWitchsHut( tile );
+            if ( !skill.isValid() ) {
+                return str + "\n\n" + _( "No skill available." );
+            }
 
             str.append( "\n\n(" );
             str.append( Skill::Secondary::String( skill.Skill() ) );
@@ -470,7 +473,13 @@ namespace
                 kingdom.addMonsterUnderVisionSpell( tile.GetIndex() );
             }
 
-            return showMonsterInfo( tile, isVisibleFromCrystalBall || kingdom.isMonsterUnderVisionSpell( tile.GetIndex() ) );
+            std::string information = showMonsterInfo( tile, isVisibleFromCrystalBall || kingdom.isMonsterUnderVisionSpell( tile.GetIndex() ) );
+            const Heroes * observer = Interface::GetFocusHeroes();
+            if ( observer && observer->GetColor() == playerColor && observer->hasClairvoyance()
+                 && Maps::GetStraightLineDistance( observer->GetIndex(), tile.GetIndex() ) <= Heroes::GetVisionsDistance() ) {
+                information += "\n\n" + observer->getNeutralArmyIntentions( tile );
+            }
+            return information;
         }
 
         case MP2::OBJ_COAST:
@@ -721,7 +730,7 @@ namespace
 
             const Kingdom & kingdom = world.GetKingdom( conf.CurrentColor() );
             const bool isFriend = ColorBase( hero.GetColor() ).isFriends( conf.CurrentColor() );
-            const bool isUnderIdentifyHeroSpell = kingdom.Modes( Kingdom::IDENTIFYHERO );
+            const bool isUnderIdentifyHeroSpell = kingdom.isIdentifyHeroActive();
 
             return ( isNeutralHero || isFriend || isUnderIdentifyHeroSpell || kingdom.IsTileVisibleFromCrystalBall( hero.GetIndex() ) );
         }();

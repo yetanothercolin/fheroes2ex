@@ -24,6 +24,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -306,7 +307,7 @@ namespace Battle
             _battleUIRect = battleUIRect;
         }
 
-        void setAttackInfo( const Unit * attacker, const Unit * defender );
+        void setAttackInfo( const Unit * attacker, const Unit * defender, AttackType type = AttackType::AUTOMATIC );
         void setSpellAttackInfo( const HeroBase * hero, const Unit * defender, const Spell & spell );
         void reset();
         void redraw() const;
@@ -318,6 +319,7 @@ namespace Battle
         fheroes2::Sprite _damageImage;
         fheroes2::Rect _battleUIRect;
         const Battle::Unit * _defender{ nullptr };
+        AttackType _attackType{ AttackType::AUTOMATIC };
         uint32_t _minDamage{ 0 };
         uint32_t _maxDamage{ 0 };
         bool _redraw{ false };
@@ -356,6 +358,7 @@ namespace Battle
         fheroes2::Point getRelativeMouseCursorPos() const;
 
         void setStatus( const std::string & message, const bool top );
+        void showRevivalStatus( const Unit & troop, uint32_t revived );
 
         void setUnitTobeHighlighted( const Unit * unit )
         {
@@ -371,28 +374,37 @@ namespace Battle
         void FadeArena( const bool clearMessageLog );
 
         void RedrawActionNewTurn() const;
-        void RedrawActionAttackPart1( Unit & attacker, const Unit & defender, const TargetsInfo & targets );
-        void RedrawActionAttackPart2( Unit & attacker, const Unit & defender, const TargetsInfo & targets, const uint32_t resurrects );
+        void RedrawActionAttackPart1( Unit & attacker, const Unit * defender, const TargetsInfo & targets, int32_t targetCell = -1 );
+        void redrawAutomaticSpell( const Spell & spell, const TargetsInfo & targets );
+        void redrawSwordOfFrost();
+        void RedrawActionAttackPart2( Unit & attacker, const Unit * defender, const TargetsInfo & targets, const uint32_t resurrects, int32_t cloudCell = -1 );
         void redrawActionSpellCastStatus( const Spell & spell, int32_t dst, const std::string & name, const TargetsInfo & targets );
-        void redrawActionSpellCastPart1( const Spell & spell, int32_t dst, const HeroBase * caster, const TargetsInfo & targets );
-        void redrawActionSpellCastPart2( const Spell & spell, const TargetsInfo & targets );
+        void redrawActionSpellCastPart1( const Spell & spell, int32_t dst, const HeroBase * caster, const TargetsInfo & targets,
+                                        const Unit * creatureCaster = nullptr );
+        void redrawActionSpellCastPart2( const Spell & spell, const TargetsInfo & targets, const std::string & casterName = {} );
         void RedrawActionResistSpell( const Unit & target, const bool playSound );
         void RedrawActionMonsterSpellCastStatus( const Spell & spell, const Unit & attacker, const TargetInfo & target );
+        void redrawActionEvilEye( const TargetsInfo & targets, const Unit & attacker );
+        void redrawActionDoomImpact( const TargetsInfo & targets, bool animateDamage );
+        void redrawActionCreatureCast( Unit & caster, const fheroes2::Rect & target );
+        void redrawAttackDodge( const Unit & unit );
         void RedrawActionMove( Unit & unit, const Indexes & path );
         void RedrawActionFly( Unit & unit, const Position & pos );
         void RedrawActionMorale( Unit & unit, const bool isGoodMorale );
+        void redrawOpeningBuffs( const TargetsInfo & targets, const std::string & name );
         void RedrawActionLuck( const Unit & unit );
         void RedrawActionTowerPart1( const Tower & tower, const Unit & defender );
         void RedrawActionTowerPart2( const Tower & tower, const TargetInfo & target );
         void RedrawActionCatapultPart1( const CastleDefenseStructure catapultTarget, const bool isHit );
         void RedrawActionCatapultPart2( const CastleDefenseStructure catapultTarget );
-        void redrawActionEarthquakeSpellPart1( const HeroBase & caster, const std::vector<CastleDefenseStructure> & targets );
+        void redrawActionEarthquakeSpellPart1( const HeroBase * caster, const std::vector<CastleDefenseStructure> & targets );
         void redrawActionEarthquakeSpellPart2( const std::vector<CastleDefenseStructure> & targets );
-        void redrawActionMirrorImageSpell( const HeroBase & caster, const int32_t targetCell, const Unit & originalUnit, Unit & mirrorUnit );
+        void redrawActionMirrorImageSpell( const HeroBase * caster, const int32_t targetCell, const Unit & originalUnit, Unit & mirrorUnit );
         void RedrawActionSkipStatus( const Unit & unit );
         void RedrawActionRemoveMirrorImage( const std::vector<Unit *> & mirrorImages );
+        void redrawSummonDeparture( Unit & unit );
         void RedrawBridgeAnimation( const bool bridgeDownAnimation );
-        void RedrawMissileAnimation( const fheroes2::Point & startPos, const fheroes2::Point & endPos, const double angle, const uint32_t monsterID );
+        void RedrawMissileAnimation( const fheroes2::Point & startPos, const fheroes2::Point & endPos, const double angle, const uint32_t monsterID, bool dark = false );
         static void drawHitPointsBar( fheroes2::Image & output, const fheroes2::Sprite & troopCountBar, const fheroes2::Point & troopCountBarPosition,
                                       const int32_t hitPointsBarHeight, const uint32_t remainingHitPoints, const uint32_t maximumHitPoints );
 
@@ -432,26 +444,29 @@ namespace Battle
         void RedrawTroopCount( const Unit & unit, const bool isHitPointsBarEnabled );
 
         bool _drawTroopSpriteWithMoatMask( const Unit & unit, const fheroes2::Sprite & sprite, const fheroes2::Point & offset, const fheroes2::Point & movementDelta,
-                                           const CellDirection movementDirection );
+                                           CellDirection movementDirection, uint8_t alpha );
 
         void _redrawActionArmageddonSpell();
-        void _redrawActionArrowSpell( const Unit & target );
-        void _redrawActionBloodLustSpell( const Unit & target );
-        void _redrawActionChainLightningSpell( const TargetsInfo & targets );
-        void _redrawActionColdRaySpell( Unit & target );
-        void _redrawActionColdRingSpell( const int32_t dst, const TargetsInfo & targets );
+        std::optional<fheroes2::Point> _getSpellCastPosition( const Unit * creatureCaster ) const;
+        void _redrawActionArrowSpell( const Unit & target, const Unit * creatureCaster, bool doom = false );
+        void _redrawActionBloodLustSpell( const TargetsInfo & targets );
+        void _redrawActionChainLightningSpell( const TargetsInfo & targets, const Unit * creatureCaster );
+        void _redrawActionColdRaySpell( Unit & target, const Unit * creatureCaster = nullptr );
+        void _redrawActionColdRingSpell( const int32_t dst, const TargetsInfo & targets, const bool implosion = false );
         void _redrawActionDeathWaveSpell( const int32_t strength );
-        void _redrawActionDisruptingRaySpell( Unit & target );
+        void _redrawActionDisruptingRaySpell( Unit & target, const Unit * creatureCaster = nullptr );
         void _redrawActionElementalStormSpell( const TargetsInfo & targets );
-        void _redrawActionHolyShoutSpell( const uint8_t strength );
-        void _redrawActionLightningBoltSpell( const Unit & target );
+        void _redrawActionHolyShoutSpell( const uint8_t strength, bool frost = false );
+        void _redrawActionLightningBoltSpell( const Unit & target, const Unit * creatureCaster );
         void _redrawActionResurrectSpell( Unit & target, const Spell & spell );
         void _redrawActionStoneSpell( const Unit & target );
-        void _redrawActionSummonElementalSpell( Unit & target );
+        void _redrawActionBanishSpell( Unit & target );
+        void _fadeOutUnits( const std::vector<Unit *> & units );
+        void _redrawActionSummonElementalSpell( const TargetsInfo & targets );
         void _redrawActionTeleportSpell( Unit & target, const int32_t dst );
-        void _redrawActionWincesKills( const TargetsInfo & targets, Unit * attacker = nullptr, const Unit * defender = nullptr );
+        void _redrawActionWincesKills( const TargetsInfo & targets, Unit * attacker = nullptr, const Unit * defender = nullptr, int32_t cloudCell = -1 );
         void _redrawLightningOnTargets( const std::vector<fheroes2::Point> & points, const fheroes2::Rect & drawRoi ); // helper function
-        void _redrawRaySpell( const Unit & target, const int spellICN, const int spellSound, const int32_t size );
+        void _redrawRaySpell( const Unit & target, const int spellICN, const int spellSound, const int32_t size, const Unit * creatureCaster = nullptr );
 
         // Wait for all possible battlefield action delays that could be set in previous functions to pass.
         // Use this if a function may be called from other functions with different render delay types.
@@ -484,6 +499,7 @@ namespace Battle
 
         int GetBattleCursor( std::string & statusMsg, const bool highlightUnitMomevementArea );
         int GetBattleSpellCursor( std::string & statusMsg ) const;
+        Position getProtectPosition( const Unit & target ) const;
 
         void _startAutoCombat( const Unit & unit, Actions & actions );
         void _quickCombat( Actions & actions );
@@ -541,10 +557,12 @@ namespace Battle
         const Unit * _unitToHighlight{ nullptr };
         const Unit * _highlightUnitMovementArea{ nullptr };
         const fheroes2::Sprite * _spriteInsteadCurrentUnit{ nullptr };
+        std::map<uint32_t, fheroes2::Sprite> _bloodlustSprites;
         fheroes2::Point _movingPos;
         fheroes2::Point _flyingPos;
 
         int32_t _currentCellIndex{ -1 };
+        int32_t _protectSpellcastPosition{ -1 };
         // Index of the cell selected as the source for the Teleport spell
         int32_t _teleportSpellSrcIdx{ -1 };
         fheroes2::Rect _ballistaTowerRect;
@@ -632,10 +650,11 @@ namespace Battle
         {
             int cursorTheme = Cursor::NONE;
             int32_t cellIndex = -1;
+            int32_t moveIndex = -1;
 
             bool operator==( const BoardActionIntent & other ) const
             {
-                return cursorTheme == other.cursorTheme && cellIndex == other.cellIndex;
+                return cursorTheme == other.cursorTheme && cellIndex == other.cellIndex && moveIndex == other.moveIndex;
             }
         };
 

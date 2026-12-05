@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   assign:
+    if: github.repository == 'ihhub/fheroes2'
     name: PR author auto assign
     runs-on: ubuntu-latest
     timeout-minutes: 10

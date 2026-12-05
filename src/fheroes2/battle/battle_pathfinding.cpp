@@ -42,6 +42,11 @@ namespace
 
 namespace Battle
 {
+    bool BattlePathfinder::_canStopAt( const BattleNodeIndex & index ) const
+    {
+        return _boardStatus[index.first] != CellStatus::transitOnly && ( index.second < 0 || _boardStatus[index.second] != CellStatus::transitOnly );
+    }
+
     void BattlePathfinder::reEvaluateIfNeeded( const Unit & unit )
     {
         assert( unit.GetHeadIndex() != -1 && ( unit.isWide() ? unit.GetTailIndex() != -1 : unit.GetTailIndex() == -1 ) );
@@ -51,17 +56,17 @@ namespace Battle
 
         // Passability of the board cells can change during the unit's turn even without its intervention (for example, because of a hero's spell cast),
         // we need to keep track of this
-        std::array<bool, Board::sizeInCells> boardStatus{};
+        std::array<CellStatus, Board::sizeInCells> boardStatus{};
         for ( const Cell & cell : *board ) {
             const int32_t cellIdx = cell.GetIndex();
             assert( Board::isValidIndex( cellIdx ) );
 
-            boardStatus[cellIdx] = cell.isPassable( true );
+            boardStatus[cellIdx] = cell.isPassable( true ) ? CellStatus::free : ( cell.isTraversable() ? CellStatus::transitOnly : CellStatus::blocked );
         }
 
-        auto currentSettings = std::tie( _pathStart, _speed, _isWide, _isFlying, _color, _boardStatus );
+        auto currentSettings = std::tie( _pathStart, _speed, _isWide, _isFlying, _ignoresMoat, _color, _boardStatus );
         const auto newSettings = std::make_tuple( BattleNodeIndex{ unit.GetHeadIndex(), unit.GetTailIndex() }, unit.GetSpeed(), unit.isWide(), unit.isFlying(),
-                                                  unit.GetColor(), std::cref( boardStatus ) );
+                                                  unit.isIgnoringMoat(), unit.GetColor(), std::cref( boardStatus ) );
 
         // If all the current parameters match the parameters for which the current cache was built, then there is no need to rebuild it
         if ( currentSettings == newSettings ) {
@@ -71,7 +76,7 @@ namespace Battle
         currentSettings = newSettings;
 
         const Castle * castle = Arena::GetCastle();
-        const bool isMoatBuilt = castle && castle->isBuild( BUILD_MOAT );
+        const bool isMoatBuilt = !_ignoresMoat && castle && castle->isBuild( BUILD_MOAT );
 
         _cache.clear();
         _cache.try_emplace( _pathStart );
@@ -235,7 +240,7 @@ namespace Battle
 
         const auto & [index, node] = *iter;
 
-        return ( index == _pathStart || node._from != BattleNodeIndex{ -1, -1 } ) && ( !isOnCurrentTurn || node._cost <= _speed );
+        return _canStopAt( index ) && ( index == _pathStart || node._from != BattleNodeIndex{ -1, -1 } ) && ( !isOnCurrentTurn || node._cost <= _speed );
     }
 
     uint32_t BattlePathfinder::getCost( const Unit & unit, const Position & position )
@@ -281,7 +286,7 @@ namespace Battle
         std::set<int32_t> boardIndexes;
 
         for ( const auto & [index, node] : _cache ) {
-            if ( index == _pathStart || node._from == BattleNodeIndex{ -1, -1 } || node._cost > _speed ) {
+            if ( index == _pathStart || node._from == BattleNodeIndex{ -1, -1 } || node._cost > _speed || !_canStopAt( index ) ) {
                 continue;
             }
 
@@ -324,7 +329,7 @@ namespace Battle
 
             // A given position may be reachable in principle, but is not reachable on the current turn.
             // Skip the steps that are not reachable on this turn.
-            if ( node._cost > _speed ) {
+            if ( node._cost > _speed || ( result.empty() && !_canStopAt( index ) ) ) {
                 continue;
             }
 
@@ -379,7 +384,7 @@ namespace Battle
 
             // A given position may be reachable in principle, but is not reachable on the current turn.
             // Skip the steps that are not reachable on this turn.
-            if ( node._cost > _speed ) {
+            if ( node._cost > _speed || !_canStopAt( index ) ) {
                 continue;
             }
 

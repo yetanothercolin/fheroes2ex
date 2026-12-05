@@ -217,7 +217,14 @@ fheroes2::GameMode Game::StartBattleOnly()
     bool reset = false;
     bool allowBackup = true;
 
-    while ( battleOnlySetup.setup( allowBackup, reset ) ) {
+    while ( true ) {
+        std::string error;
+        if ( !battleOnlySetup.prepareRules( error ) ) {
+            fheroes2::showStandardTextMessage( _( "Cannot load ruleset" ), error + "\n\n" + _( "Using Original rules. Choose another ruleset in battle setup." ), Dialog::OK );
+        }
+        if ( !battleOnlySetup.setup( allowBackup, reset ) ) {
+            break;
+        }
         allowBackup = false;
 
         if ( reset ) {
@@ -304,6 +311,7 @@ void Game::OpenCastleDialog( Castle & castle, bool updateFocus /* = true */, con
 
     bool openConstructionWindow{ false };
     bool openMageGuildWindow{ false };
+    bool openWellWindow{ false };
     Castle::CastleDialogReturnValue result = ( *it )->OpenDialog( openConstructionWindow, openMageGuildWindow, true, renderBackgroundDialog );
 
     while ( result != Castle::CastleDialogReturnValue::Close ) {
@@ -311,6 +319,7 @@ void Game::OpenCastleDialog( Castle & castle, bool updateFocus /* = true */, con
         case Castle::CastleDialogReturnValue::PreviousCastle:
         case Castle::CastleDialogReturnValue::PreviousConstructionWindow:
         case Castle::CastleDialogReturnValue::PreviousMageGuildWindow:
+        case Castle::CastleDialogReturnValue::PreviousWellWindow:
             if ( it == myCastles.begin() ) {
                 it = myCastles.end();
             }
@@ -319,6 +328,7 @@ void Game::OpenCastleDialog( Castle & castle, bool updateFocus /* = true */, con
         case Castle::CastleDialogReturnValue::NextCastle:
         case Castle::CastleDialogReturnValue::NextConstructionWindow:
         case Castle::CastleDialogReturnValue::NextMageGuildWindow:
+        case Castle::CastleDialogReturnValue::NextWellWindow:
             ++it;
             if ( it == myCastles.end() ) {
                 it = myCastles.begin();
@@ -336,7 +346,9 @@ void Game::OpenCastleDialog( Castle & castle, bool updateFocus /* = true */, con
         openMageGuildWindow
             = ( result == Castle::CastleDialogReturnValue::PreviousMageGuildWindow ) || ( result == Castle::CastleDialogReturnValue::NextMageGuildWindow );
 
-        result = ( *it )->OpenDialog( openConstructionWindow, openMageGuildWindow, false, renderBackgroundDialog );
+        openWellWindow = ( result == Castle::CastleDialogReturnValue::PreviousWellWindow ) || ( result == Castle::CastleDialogReturnValue::NextWellWindow );
+
+        result = ( *it )->OpenDialog( openConstructionWindow, openMageGuildWindow, false, renderBackgroundDialog, openWellWindow );
     }
 
     // If Castle dialog background was not rendered than we have opened it from other dialog (Kingdom Overview)

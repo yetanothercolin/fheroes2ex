@@ -34,12 +34,15 @@ class OStreamBase;
 class Heroes;
 class HeroBase;
 
+namespace fheroes2ex { struct HeroClass; }
+
 namespace Skill
 {
+    struct FactionProperties;
     // Total number of primary skills available in the game
     inline constexpr int numOfPrimarySkills{ 4 };
     // Total number of secondary skills available in the game
-    inline constexpr int numOfSecondarySkills{ 14 };
+    inline constexpr int numOfSecondarySkills{ 18 };
 
     class Secondary;
 
@@ -49,6 +52,8 @@ namespace Skill
     uint32_t GetNecromancyBonus( const HeroBase & hero );
     uint32_t GetNecromancyPercent( const HeroBase & hero );
     uint32_t GetDiplomacySurrenderCostDiscount( const int level );
+    uint32_t getHealingSpellCostReduction( const int level );
+    uint32_t getHealingOverhealPercent( int level );
 
     namespace Level
     {
@@ -83,7 +88,11 @@ namespace Skill
             BALLISTICS = 11,
             EAGLE_EYE = 12,
             NECROMANCY = 13,
-            ESTATES = 14
+            ESTATES = 14,
+            ARMORER = 15,
+            OFFENSE = 16,
+            DIVINATION = 17,
+            HEALING = 18
         };
 
         Secondary();
@@ -129,7 +138,7 @@ namespace Skill
     {
     public:
         SecSkills();
-        explicit SecSkills( const int race );
+        explicit SecSkills( int race, const fheroes2ex::HeroClass * heroClass = nullptr );
 
         int Count() const;
         int GetLevel( int skill ) const;
@@ -141,7 +150,7 @@ namespace Skill
         void AddSkill( const Skill::Secondary & );
         void FillMax( const Skill::Secondary & );
 
-        std::pair<Secondary, Secondary> FindSkillsForLevelUp( const int race, const uint32_t firstSkillSeed, uint32_t const secondSkillSeed ) const;
+        std::pair<Secondary, Secondary> FindSkillsForLevelUp( const int race, const uint32_t firstSkillSeed, uint32_t const secondSkillSeed, const fheroes2ex::HeroClass * heroClass = nullptr ) const;
 
         std::string String() const;
 
@@ -174,7 +183,7 @@ namespace Skill
         virtual int GetLuck() const = 0;
         virtual int GetRace() const = 0;
 
-        int LevelUp( int race, int level, uint32_t seed );
+        int LevelUp( int race, int level, uint32_t seed, const FactionProperties * profile = nullptr );
 
         // Returns the sum of the values of the four primary skills (attack, defense, power and knowledge), belonging directly to the hero (i.e. excluding artifacts)
         int getTotalPrimarySkillLevel() const
@@ -184,12 +193,12 @@ namespace Skill
 
         static const char * String( const int skillType );
         static std::string StringDescription( int, const Heroes * );
-        static int GetInitialSpell( int race );
+        static int GetInitialSpell( int race, const FactionProperties * profile = nullptr );
         static int getHeroDefaultSkillValue( const int skill, const int race );
         static std::pair<int, int> getSkillValueRange( const int skill );
 
     protected:
-        void LoadDefaults( int type, int race );
+        void LoadDefaults( int type, int race, const FactionProperties * profile = nullptr );
 
         friend OStreamBase & operator<<( OStreamBase & stream, const Primary & skill );
         friend IStreamBase & operator>>( IStreamBase & stream, Primary & skill );

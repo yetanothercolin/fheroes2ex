@@ -26,7 +26,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <unordered_set>
 
 #include "artifact.h"
 #include "artifact_info.h"
@@ -36,6 +35,7 @@
 #include "kingdom.h"
 #include "race.h"
 #include "rand.h"
+#include "scenario_rules.h"
 #include "serialize.h"
 #include "skill_static.h"
 #include "spell.h"
@@ -49,12 +49,14 @@ namespace
                                                                                Skill::Secondary::SCOUTING,    Skill::Secondary::DIPLOMACY,  Skill::Secondary::NAVIGATION,
                                                                                Skill::Secondary::LEADERSHIP,  Skill::Secondary::WISDOM,     Skill::Secondary::MYSTICISM,
                                                                                Skill::Secondary::LUCK,        Skill::Secondary::BALLISTICS, Skill::Secondary::EAGLE_EYE,
-                                                                               Skill::Secondary::NECROMANCY,  Skill::Secondary::ESTATES };
+                                                                               Skill::Secondary::NECROMANCY,  Skill::Secondary::ESTATES,
+                                                                               Skill::Secondary::ARMORER, Skill::Secondary::OFFENSE, Skill::Secondary::DIVINATION,
+                                                                               Skill::Secondary::HEALING };
     static_assert( !allSecondarySkills.empty() && allSecondarySkills.back() != 0, "All existing secondary skills must be present in this array" );
 
-    int SecondaryGetWeightSkillFromRace( const int race, const int skill )
+    int SecondaryGetWeightSkillFromRace( const int race, const int skill, const Skill::FactionProperties * profile )
     {
-        const Skill::FactionProperties * ptr = GameStatic::GetFactionProperties( race );
+        const Skill::FactionProperties * ptr = profile ? profile : GameStatic::GetFactionProperties( race );
         if ( ptr == nullptr ) {
             return 0;
         }
@@ -84,35 +86,24 @@ namespace
             return ptr->weightsOfSecondarySkills.ballistics;
         case Skill::Secondary::EAGLE_EYE:
             return ptr->weightsOfSecondarySkills.eagleeye;
+        case Skill::Secondary::DIVINATION:
+            return ptr->weightsOfSecondarySkills.divination;
+        case Skill::Secondary::HEALING:
+            return ptr->weightsOfSecondarySkills.healing;
         case Skill::Secondary::NECROMANCY:
             return ptr->weightsOfSecondarySkills.necromancy;
         case Skill::Secondary::ESTATES:
             return ptr->weightsOfSecondarySkills.estates;
+        case Skill::Secondary::ARMORER:
+            return ptr->weightsOfSecondarySkills.armorer;
+        case Skill::Secondary::OFFENSE:
+            return ptr->weightsOfSecondarySkills.offense;
         default:
             assert( 0 );
             break;
         }
 
         return 0;
-    }
-
-    int32_t SecondaryPriorityFromRace( const int race, const std::unordered_set<int> & blacklist, const uint32_t seed )
-    {
-        Rand::Queue parts( Skill::numOfSecondarySkills );
-
-        for ( auto skill : allSecondarySkills ) {
-            if ( blacklist.find( skill ) != blacklist.end() ) {
-                continue;
-            }
-
-            parts.Push( skill, SecondaryGetWeightSkillFromRace( race, skill ) );
-        }
-
-        if ( parts.Size() == 0 ) {
-            return Skill::Secondary::UNKNOWN;
-        }
-
-        return parts.GetWithSeed( seed );
     }
 }
 
@@ -137,9 +128,9 @@ uint32_t Skill::Secondary::GetValue() const
     return 0;
 }
 
-void Skill::Primary::LoadDefaults( int type, int race )
+void Skill::Primary::LoadDefaults( int type, int race, const FactionProperties * profile )
 {
-    const FactionProperties * ptr = GameStatic::GetFactionProperties( race );
+    const FactionProperties * ptr = profile ? profile : GameStatic::GetFactionProperties( race );
     if ( ptr == nullptr ) {
         return;
     }
@@ -164,9 +155,9 @@ void Skill::Primary::LoadDefaults( int type, int race )
     }
 }
 
-int Skill::Primary::GetInitialSpell( int race )
+int Skill::Primary::GetInitialSpell( int race, const FactionProperties * profile )
 {
-    const FactionProperties * ptr = GameStatic::GetFactionProperties( race );
+    const FactionProperties * ptr = profile ? profile : GameStatic::GetFactionProperties( race );
     if ( ptr == nullptr ) {
         return Spell::NONE;
     }
@@ -214,9 +205,9 @@ std::pair<int, int> Skill::Primary::getSkillValueRange( const int skill )
     return { 0, 0 };
 }
 
-int Skill::Primary::LevelUp( int race, int level, uint32_t seed )
+int Skill::Primary::LevelUp( int race, int level, uint32_t seed, const FactionProperties * profile )
 {
-    const FactionProperties * ptr = GameStatic::GetFactionProperties( race );
+    const FactionProperties * ptr = profile ? profile : GameStatic::GetFactionProperties( race );
     if ( ptr == nullptr ) {
         return UNKNOWN;
     }
@@ -374,7 +365,7 @@ void Skill::Secondary::Set( const Secondary & skill )
 
 void Skill::Secondary::SetSkill( int32_t skill )
 {
-    first = ( skill >= UNKNOWN && skill <= ESTATES ) ? skill : UNKNOWN;
+    first = ( skill >= UNKNOWN && skill <= numOfSecondarySkills ) ? skill : UNKNOWN;
 }
 
 void Skill::Secondary::SetLevel( int32_t level )
@@ -406,12 +397,14 @@ bool Skill::Secondary::isValid() const
 
 int Skill::Secondary::GetIndexSprite1() const
 {
+    // SECSKILL frame 15 is the shared border, not a skill illustration.
+    if ( Skill() >= ARMORER && Skill() <= numOfSecondarySkills ) return Skill() + 1;
     return ( Skill() > UNKNOWN && Skill() <= ESTATES ) ? Skill() : 0;
 }
 
 int Skill::Secondary::GetIndexSprite2() const
 {
-    return ( Skill() > UNKNOWN && Skill() <= ESTATES ) ? Skill() - 1 : 0xFF;
+    return ( Skill() > UNKNOWN && Skill() <= numOfSecondarySkills ) ? Skill() - 1 : 0xFF;
 }
 
 const char * Skill::Secondary::String( int skill )
@@ -445,6 +438,14 @@ const char * Skill::Secondary::String( int skill )
         return _( "Necromancy" );
     case ESTATES:
         return _( "Estates" );
+    case ARMORER:
+        return _( "Armorer" );
+    case OFFENSE:
+        return _( "Offense" );
+    case DIVINATION:
+        return _( "Divination" );
+    case HEALING:
+        return _( "Healing" );
     default:
         // Are you sure that you are passing the correct secondary skill type?
         assert( 0 );
@@ -456,7 +457,7 @@ const char * Skill::Secondary::String( int skill )
 
 std::string Skill::Secondary::GetName() const
 {
-    const char * name_skill[]
+    const std::array<const char *, numOfSecondarySkills * 3> name_skill
         = { _( "Basic Pathfinding" ),  _( "Advanced Pathfinding" ), _( "Expert Pathfinding" ),  _( "Basic Archery" ),      _( "Advanced Archery" ),
             _( "Expert Archery" ),     _( "Basic Logistics" ),      _( "Advanced Logistics" ),  _( "Expert Logistics" ),   _( "Basic Scouting" ),
             _( "Advanced Scouting" ),  _( "Expert Scouting" ),      _( "Basic Diplomacy" ),     _( "Advanced Diplomacy" ), _( "Expert Diplomacy" ),
@@ -465,7 +466,11 @@ std::string Skill::Secondary::GetName() const
             _( "Advanced Mysticism" ), _( "Expert Mysticism" ),     _( "Basic Luck" ),          _( "Advanced Luck" ),      _( "Expert Luck" ),
             _( "Basic Ballistics" ),   _( "Advanced Ballistics" ),  _( "Expert Ballistics" ),   _( "Basic Eagle Eye" ),    _( "Advanced Eagle Eye" ),
             _( "Expert Eagle Eye" ),   _( "Basic Necromancy" ),     _( "Advanced Necromancy" ), _( "Expert Necromancy" ),  _( "Basic Estates" ),
-            _( "Advanced Estates" ),   _( "Expert Estates" ) };
+            _( "Advanced Estates" ),   _( "Expert Estates" ),
+            _( "Basic Armorer" ), _( "Advanced Armorer" ), _( "Expert Armorer" ),
+            _( "Basic Offense" ), _( "Advanced Offense" ), _( "Expert Offense" ),
+            _( "Basic Divination" ), _( "Advanced Divination" ), _( "Expert Divination" ),
+            _( "Basic Healing" ), _( "Advanced Healing" ), _( "Expert Healing" ) };
 
     return isValid() ? name_skill[( Level() - 1 ) + ( Skill() - 1 ) * 3] : "unknown";
 }
@@ -502,6 +507,25 @@ std::string Skill::Secondary::GetDescription( const Heroes & hero ) const
         str = _(
             "%{skill} increases the damage done by the hero's range attacking creatures by %{count} percent, and eliminates the %{penalty} percent penalty when shooting past obstacles (e.g. castle walls)." );
         StringReplace( str, "%{penalty}", GameStatic::getCastleWallRangedPenalty() );
+        break;
+    }
+    case ARMORER: {
+        str = _( "Your troops take %{count}% less damage from attacks, including castle tower fire." );
+        break;
+    }
+    case OFFENSE: {
+        str = _( "%{skill} increases melee damage dealt by the hero's troops by %{count} percent, including retaliation." );
+        break;
+    }
+    case HEALING: {
+        str = _( "Healing and resurrection spells restore %{count}% more HP." );
+        const uint32_t discount = getHealingSpellCostReduction( Level() );
+        if ( discount > 0 ) {
+            str += _( " These spells cost %{discount}% less mana." );
+            StringReplace( str, "%{discount}", discount );
+            str += _( " Healing and regeneration can raise the top creature's HP up to %{overheal}% above its maximum." );
+            StringReplace( str, "%{overheal}", getHealingOverhealPercent( Level() ) );
+        }
         break;
     }
     case LOGISTICS: {
@@ -596,10 +620,35 @@ std::string Skill::Secondary::GetDescription( const Heroes & hero ) const
         }
         break;
     }
+    case DIVINATION: {
+        if ( Level() == Level::BASIC ) {
+            str = _( "Before battle, learn one unknown combat spell up to level 3 from the enemy hero's spellbook. Favors the highest eligible level." );
+        }
+        else if ( Level() == Level::ADVANCED ) {
+            str = _( "Before battle, learn up to two unknown combat spells from the enemy hero's spellbook. The choices are capped at levels 3 and 4, respectively. "
+                     "Each favors the highest eligible level." );
+        }
+        else {
+            str = _( "Before battle, learn up to three unknown combat spells from the enemy hero's spellbook. The choices are capped at levels 3, 4, and 5, respectively. "
+                     "Each favors the highest eligible level." );
+        }
+        str += _( " Only learned spells within your Wisdom limit are eligible." );
+        if ( Level() >= Level::ADVANCED ) {
+            str += "\n\n";
+            str += _( "View spells, Visions, Identify Hero, Scry, and Clairvoyance cost half as much." );
+        }
+        if ( Level() == Level::EXPERT ) {
+            str += _( " Scry shows the entire map." );
+        }
+        break;
+    }
     case NECROMANCY: {
-        count += Skill::GetNecromancyPercent( hero ) - hero.GetSecondarySkillValue( Skill::Secondary::NECROMANCY );
-        name = GetNameWithBonus( hero );
-        str = _( "%{skill} allows %{count} percent of the creatures killed in combat to be brought back from the dead as Skeletons." );
+        const Secondary effective( NECROMANCY, std::max( Level(), hero.getArtifactSecondarySkillLevel( NECROMANCY ) ) );
+        count = std::min( 100U, effective.GetValue() + 10 * Skill::GetNecromancyBonus( hero ) );
+        name = effective.GetNameWithBonus( hero );
+        str = hero.hasArtifact( Artifact::BLACK_COWL )
+                  ? _( "%{skill} allows %{count} percent of the creatures killed in combat to be brought back from the dead as Ghosts." )
+                  : _( "%{skill} allows %{count} percent of the creatures killed in combat to be brought back from the dead as Skeletons." );
         break;
     }
     case ESTATES: {
@@ -623,7 +672,7 @@ Skill::SecSkills::SecSkills()
     reserve( Heroes::maxNumOfSecSkills );
 }
 
-Skill::SecSkills::SecSkills( const int race )
+Skill::SecSkills::SecSkills( const int race, const fheroes2ex::HeroClass * heroClass )
 {
     reserve( Heroes::maxNumOfSecSkills );
 
@@ -631,52 +680,75 @@ Skill::SecSkills::SecSkills( const int race )
         return;
     }
 
-    const FactionProperties * ptr = GameStatic::GetFactionProperties( race );
+    const FactionProperties * ptr = heroClass ? &heroClass->properties : GameStatic::GetFactionProperties( race );
     if ( ptr == nullptr ) {
         return;
     }
 
-    if ( ptr->heroInitialSecondarySkills.archery ) {
-        AddSkill( Secondary( Secondary::ARCHERY, ptr->heroInitialSecondarySkills.archery ) );
+    SecondarySkillValues startingSkills = ptr->heroInitialSecondarySkills;
+    if ( race == Race::SORC && startingSkills.navigation && !world.usesNavigation() ) {
+        startingSkills.navigation = Level::NONE;
+        startingSkills.archery = std::max<uint8_t>( startingSkills.archery, Level::BASIC );
     }
-    if ( ptr->heroInitialSecondarySkills.diplomacy ) {
-        AddSkill( Secondary( Secondary::DIPLOMACY, ptr->heroInitialSecondarySkills.diplomacy ) );
+    if ( race == Race::BARB && startingSkills.pathfinding && !world.usesPathfinding() ) {
+        startingSkills.pathfinding = Level::NONE;
+        auto & replacement = heroClass && heroClass->magic ? startingSkills.healing : startingSkills.logistics;
+        replacement = std::max<uint8_t>( replacement, Level::BASIC );
     }
-    if ( ptr->heroInitialSecondarySkills.eagleeye ) {
-        AddSkill( Secondary( Secondary::EAGLE_EYE, ptr->heroInitialSecondarySkills.eagleeye ) );
+
+    if ( startingSkills.healing ) {
+        AddSkill( Secondary( Secondary::HEALING, startingSkills.healing ) );
     }
-    if ( ptr->heroInitialSecondarySkills.estates ) {
-        AddSkill( Secondary( Secondary::ESTATES, ptr->heroInitialSecondarySkills.estates ) );
+    if ( startingSkills.divination ) {
+        AddSkill( Secondary( Secondary::DIVINATION, startingSkills.divination ) );
     }
-    if ( ptr->heroInitialSecondarySkills.logistics ) {
-        AddSkill( Secondary( Secondary::LOGISTICS, ptr->heroInitialSecondarySkills.logistics ) );
+    if ( startingSkills.armorer ) {
+        AddSkill( Secondary( Secondary::ARMORER, startingSkills.armorer ) );
     }
-    if ( ptr->heroInitialSecondarySkills.luck ) {
-        AddSkill( Secondary( Secondary::LUCK, ptr->heroInitialSecondarySkills.luck ) );
+    if ( startingSkills.offense ) {
+        AddSkill( Secondary( Secondary::OFFENSE, startingSkills.offense ) );
     }
-    if ( ptr->heroInitialSecondarySkills.mysticism ) {
-        AddSkill( Secondary( Secondary::MYSTICISM, ptr->heroInitialSecondarySkills.mysticism ) );
+    if ( startingSkills.archery ) {
+        AddSkill( Secondary( Secondary::ARCHERY, startingSkills.archery ) );
     }
-    if ( ptr->heroInitialSecondarySkills.pathfinding ) {
-        AddSkill( Secondary( Secondary::PATHFINDING, ptr->heroInitialSecondarySkills.pathfinding ) );
+    if ( startingSkills.diplomacy ) {
+        AddSkill( Secondary( Secondary::DIPLOMACY, startingSkills.diplomacy ) );
     }
-    if ( ptr->heroInitialSecondarySkills.leadership ) {
-        AddSkill( Secondary( Secondary::LEADERSHIP, ptr->heroInitialSecondarySkills.leadership ) );
+    if ( startingSkills.eagleeye ) {
+        AddSkill( Secondary( Secondary::EAGLE_EYE, startingSkills.eagleeye ) );
     }
-    if ( ptr->heroInitialSecondarySkills.ballistics ) {
-        AddSkill( Secondary( Secondary::BALLISTICS, ptr->heroInitialSecondarySkills.ballistics ) );
+    if ( startingSkills.estates ) {
+        AddSkill( Secondary( Secondary::ESTATES, startingSkills.estates ) );
     }
-    if ( ptr->heroInitialSecondarySkills.navigation ) {
-        AddSkill( Secondary( Secondary::NAVIGATION, ptr->heroInitialSecondarySkills.navigation ) );
+    if ( startingSkills.logistics ) {
+        AddSkill( Secondary( Secondary::LOGISTICS, startingSkills.logistics ) );
     }
-    if ( ptr->heroInitialSecondarySkills.scouting ) {
-        AddSkill( Secondary( Secondary::SCOUTING, ptr->heroInitialSecondarySkills.scouting ) );
+    if ( startingSkills.luck ) {
+        AddSkill( Secondary( Secondary::LUCK, startingSkills.luck ) );
     }
-    if ( ptr->heroInitialSecondarySkills.necromancy ) {
-        AddSkill( Secondary( Secondary::NECROMANCY, ptr->heroInitialSecondarySkills.necromancy ) );
+    if ( startingSkills.mysticism ) {
+        AddSkill( Secondary( Secondary::MYSTICISM, startingSkills.mysticism ) );
     }
-    if ( ptr->heroInitialSecondarySkills.wisdom ) {
-        AddSkill( Secondary( Secondary::WISDOM, ptr->heroInitialSecondarySkills.wisdom ) );
+    if ( startingSkills.pathfinding ) {
+        AddSkill( Secondary( Secondary::PATHFINDING, startingSkills.pathfinding ) );
+    }
+    if ( startingSkills.leadership ) {
+        AddSkill( Secondary( Secondary::LEADERSHIP, startingSkills.leadership ) );
+    }
+    if ( startingSkills.ballistics ) {
+        AddSkill( Secondary( Secondary::BALLISTICS, startingSkills.ballistics ) );
+    }
+    if ( startingSkills.navigation ) {
+        AddSkill( Secondary( Secondary::NAVIGATION, startingSkills.navigation ) );
+    }
+    if ( startingSkills.scouting ) {
+        AddSkill( Secondary( Secondary::SCOUTING, startingSkills.scouting ) );
+    }
+    if ( startingSkills.necromancy ) {
+        AddSkill( Secondary( Secondary::NECROMANCY, startingSkills.necromancy ) );
+    }
+    if ( startingSkills.wisdom ) {
+        AddSkill( Secondary( Secondary::WISDOM, startingSkills.wisdom ) );
     }
 }
 
@@ -780,46 +852,33 @@ void Skill::SecSkills::FillMax( const Skill::Secondary & skill )
 }
 
 std::pair<Skill::Secondary, Skill::Secondary> Skill::SecSkills::FindSkillsForLevelUp( const int race, const uint32_t firstSkillSeed,
-                                                                                      uint32_t const secondSkillSeed ) const
+                                                                                      uint32_t const secondSkillSeed, const fheroes2ex::HeroClass * heroClass ) const
 {
-    std::unordered_set<int> blacklist;
-    blacklist.reserve( numOfSecondarySkills + Heroes::maxNumOfSecSkills );
+    const auto * profile = heroClass ? &heroClass->properties : nullptr;
+    const bool hasFreeSlot = Count() < Heroes::maxNumOfSecSkills;
+    const auto canOfferSkill = [hasFreeSlot]( const int level, const bool availableForRandom ) {
+        return level != Level::EXPERT && ( level != Level::NONE || ( hasFreeSlot && availableForRandom ) );
+    };
 
-    for ( const Secondary & skill : *this ) {
-        if ( skill.Level() != Level::EXPERT ) {
-            continue;
-        }
-
-        blacklist.insert( skill.Skill() );
-    }
-
-    if ( Count() >= Heroes::maxNumOfSecSkills ) {
+    const auto pickSkill = [this, race, profile, &canOfferSkill]( const uint32_t seed, const int excluded ) -> int {
+        Rand::Queue choices( numOfSecondarySkills );
         for ( const int skill : allSecondarySkills ) {
-            if ( GetLevel( skill ) != Level::NONE ) {
+            const bool availableForRandom = GameStatic::isSecondarySkillAvailableForRandom( skill );
+            if ( skill == excluded || !canOfferSkill( GetLevel( skill ), availableForRandom ) ) {
                 continue;
             }
 
-            blacklist.insert( skill );
+            const int weight = SecondaryGetWeightSkillFromRace( race, skill, profile );
+            // Some presets also set unavailable skills' weights to zero. Give a learned skill a chance to advance.
+            choices.Push( skill, availableForRandom ? weight : std::max( weight, 1 ) );
         }
-    }
+        return choices.Size() > 0 ? choices.GetWithSeed( seed ) : Secondary::UNKNOWN;
+    };
 
     // Wisdom should be offered to the heroes of "magic" classes on a mandatory basis at least once every three level-ups, regardless of its probability in accordance
     // with the class parameters
-    const bool isWisdomPriority = [this, race, &blacklist = std::as_const( blacklist )]() {
-        if ( !Race::isMagicalRace( race ) ) {
-            return false;
-        }
-
-        if ( GetTotalLevel() % 3 != 0 ) {
-            return false;
-        }
-
-        if ( blacklist.find( Skill::Secondary::WISDOM ) != blacklist.end() ) {
-            return false;
-        }
-
-        return true;
-    }();
+    const bool isWisdomPriority = ( heroClass ? heroClass->magic : Race::isMagicalRace( race ) ) && GetTotalLevel() % 3 == 0
+                                  && canOfferSkill( GetLevel( Secondary::WISDOM ), GameStatic::isSecondarySkillAvailableForRandom( Secondary::WISDOM ) );
 
     const auto levelUpSingleSkill = [this]( const int skill ) -> Secondary {
         if ( skill == Secondary::UNKNOWN ) {
@@ -836,14 +895,12 @@ std::pair<Skill::Secondary, Skill::Secondary> Skill::SecSkills::FindSkillsForLev
 
     std::pair<Secondary, Secondary> result;
 
-    result.first = levelUpSingleSkill( isWisdomPriority ? Skill::Secondary::WISDOM : SecondaryPriorityFromRace( race, blacklist, firstSkillSeed ) );
+    result.first = levelUpSingleSkill( isWisdomPriority ? Secondary::WISDOM : pickSkill( firstSkillSeed, Secondary::UNKNOWN ) );
     if ( result.first.Skill() == Secondary::UNKNOWN ) {
         return result;
     }
 
-    blacklist.insert( result.first.Skill() );
-
-    result.second = levelUpSingleSkill( SecondaryPriorityFromRace( race, blacklist, secondSkillSeed ) );
+    result.second = levelUpSingleSkill( pickSkill( secondSkillSeed, result.first.Skill() ) );
     assert( result.first.Skill() != result.second.Skill() );
 
     return result;
@@ -904,6 +961,30 @@ uint32_t Skill::GetDiplomacySurrenderCostDiscount( const int level )
         return 30;
     case Level::EXPERT:
         return 20;
+    default:
+        return 0;
+    }
+}
+
+uint32_t Skill::getHealingSpellCostReduction( const int level )
+{
+    switch ( level ) {
+    case Level::ADVANCED:
+        return 30;
+    case Level::EXPERT:
+        return 50;
+    default:
+        return 0;
+    }
+}
+
+uint32_t Skill::getHealingOverhealPercent( const int level )
+{
+    switch ( level ) {
+    case Level::ADVANCED:
+        return 10;
+    case Level::EXPERT:
+        return 25;
     default:
         return 0;
     }

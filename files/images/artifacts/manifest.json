@@ -1,0 +1,64 @@
+{
+  "artifacts": [
+    {
+      "id": "BLACK_COWL",
+      "name": "Black Cowl",
+      "portrait": "portraits/black_cowl.png",
+      "adventure_map_file": "adventure_map/black_cowl.png"
+    },
+    {
+      "id": "PANOPLY_DRAGON_SLAYER",
+      "name": "Panoply of the Dragon Slayer",
+      "portrait": "portraits/panoply_dragon_slayer.png",
+      "adventure_map_file": "adventure_map/panoply_dragon_slayer.png"
+    },
+    {
+      "id": "SOLMYRS_LAMP",
+      "name": "Solmyr's Lamp",
+      "portrait": "portraits/solmyrs_lamp.png",
+      "adventure_map_file": "adventure_map/solmyrs_lamp.png"
+    },
+    {
+      "id": "SPHERE_SUPPRESSION",
+      "name": "Sphere of Suppression",
+      "portrait": "portraits/sphere_suppression.png",
+      "adventure_map_file": "adventure_map/sphere_suppression.png"
+    },
+    {
+      "id": "WINGED_SANDALS",
+      "name": "Winged Sandals",
+      "portrait": "portraits/winged_sandals.png",
+      "adventure_map_file": "adventure_map/winged_sandals.png"
+    },
+    {
+      "id": "SIEGE_MASTERS_ARSENAL",
+      "name": "Siege Master's Arsenal",
+      "portrait": "portraits/siege_masters_arsenal.png",
+      "adventure_map_file": "adventure_map/siege_masters_arsenal.png"
+    },
+    {
+      "id": "GOLDEN_DOWN",
+      "name": "Golden Down",
+      "portrait": "portraits/golden_down.png",
+      "adventure_map_file": "adventure_map/golden_down.png"
+    },
+    {
+      "id": "CORNUCOPIA",
+      "name": "Cornucopia",
+      "portrait": "portraits/cornucopia.png",
+      "adventure_map_file": "adventure_map/cornucopia.png"
+    },
+    {
+      "id": "ARMAGEDDONS_BLADE",
+      "name": "Armageddon's Blade",
+      "portrait": "portraits/armageddons_blade.png",
+      "adventure_map_file": "adventure_map/armageddons_blade.png"
+    },
+    {
+      "id": "SWORD_OF_FROST",
+      "name": "Sword of Frost",
+      "portrait": "portraits/sword_of_frost.png",
+      "adventure_map_file": "adventure_map/sword_of_frost.png"
+    }
+  ]
+}

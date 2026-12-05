@@ -116,9 +116,12 @@ namespace Battle
         uint32_t _speed{ 0 };
         bool _isWide{ false };
         bool _isFlying{ false };
+        bool _ignoresMoat{ false };
         // The unit's color (or rather, the unit's army color) affects the ability to pass the castle bridge
         PlayerColor _color{ PlayerColor::NONE };
         // Board cells passability status at the time of current cache creation
-        std::array<bool, Board::sizeInCells> _boardStatus{};
+        enum class CellStatus : uint8_t { blocked, transitOnly, free };
+        std::array<CellStatus, Board::sizeInCells> _boardStatus{};
+        bool _canStopAt( const BattleNodeIndex & index ) const;
     };
 }

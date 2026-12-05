@@ -35,6 +35,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "spell.h"
+#include "scenario_rules.h"
 #include "translations.h"
 
 uint32_t Monster::GetMissileICN( uint32_t monsterID )
@@ -61,6 +62,7 @@ uint32_t Monster::GetMissileICN( uint32_t monsterID )
         return ICN::ELF__MSL;
     case Monster::HALFLING:
         return ICN::HALFLMSL;
+    case Monster::GIANT:
     case Monster::TITAN:
         return ICN::TITANMSL;
     case Monster::LICH:
@@ -78,6 +80,16 @@ Monster::Monster( const Spell & sp )
     : id( UNKNOWN )
 {
     switch ( sp.GetID() ) {
+    case Spell::PHANTOMARCHER:
+    case Spell::PHANTOMARCHERS:
+        id = PHANTOM_ARCHER;
+        break;
+    case Spell::SUMMONGENIE:
+        id = SOLMYR;
+        break;
+    case Spell::SUMMONGENIES:
+        id = GENIE;
+        break;
     case Spell::SETEGUARDIAN:
     case Spell::SUMMONEELEMENT:
         id = EARTH_ELEMENT;
@@ -166,6 +178,12 @@ uint32_t Monster::GetRNDSize() const
 {
     if ( !isValid() )
         return 0;
+
+    const auto * rule = fheroes2ex::ScenarioRules::get().unitOverride( id );
+    if ( rule && rule->wanderingArmy ) {
+        return Rand::Get( rule->wanderingArmy->minimum, rule->wanderingArmy->maximum );
+    }
+    if ( id == FROST_WYRM ) return Rand::Get( 1, 2 );
 
     const uint32_t defaultArmySizePerLevel[7] = { 0, 50, 30, 25, 25, 12, 8 };
     uint32_t result = 0;
@@ -573,19 +591,29 @@ Monster Monster::FromDwelling( int race, uint32_t dwelling )
     return Monster( UNKNOWN );
 }
 
+bool Monster::isRandomPoolEligible() const
+{
+    return isValid() && id != SOLMYR && id != PHANTOM_ARCHER && fheroes2ex::ScenarioRules::get().isUnitEnabled( id );
+}
+
 Monster Monster::Rand( const LevelType type )
 {
-    if ( type == LevelType::LEVEL_ANY )
-        return Monster( Rand::Get( PEASANT, WATER_ELEMENT ) );
-    static std::vector<Monster> monstersVec[static_cast<int>( LevelType::LEVEL_4 )];
+    static std::vector<Monster> monstersVec[5];
     if ( monstersVec[0].empty() ) {
-        for ( uint32_t i = PEASANT; i <= WATER_ELEMENT; ++i ) {
+        for ( int i = PEASANT; i < MONSTER_COUNT; ++i ) {
             const Monster monster( i );
+            if ( !monster.isValid() ) continue;
+            monstersVec[0].push_back( monster );
             if ( monster.GetRandomUnitLevel() > LevelType::LEVEL_ANY )
-                monstersVec[static_cast<int>( monster.GetRandomUnitLevel() ) - 1].push_back( monster );
+                monstersVec[static_cast<int>( monster.GetRandomUnitLevel() )].push_back( monster );
         }
     }
-    return Rand::Get( monstersVec[static_cast<int>( type ) - 1] );
+    // Availability belongs to the active rules snapshot, not the cached native roster.
+    std::vector<Monster> available;
+    for ( const auto & monster : monstersVec[static_cast<int>( type )] ) {
+        if ( monster.isRandomPoolEligible() ) available.push_back( monster );
+    }
+    return available.empty() ? Monster( UNKNOWN ) : Rand::Get( available );
 }
 
 Monster::LevelType Monster::GetRandomUnitLevel() const
@@ -666,6 +694,8 @@ Monster::LevelType Monster::GetRandomUnitLevel() const
     case POWER_LICH:
     case BONE_DRAGON:
     case GENIE:
+    case FROST_WYRM:
+    case SOLMYR:
     case RANDOM_MONSTER_LEVEL_4:
         return LevelType::LEVEL_4;
 
@@ -824,6 +854,9 @@ const char * Monster::getRandomRaceMonstersName( const uint32_t building )
 
 int32_t Monster::ICNMonh() const
 {
+    if ( id == FROST_WYRM ) return ICN::FROST_WYRM_PORTRAIT;
+    if ( id == SOLMYR ) return Monster( GENIE ).ICNMonh();
+    if ( id == PHANTOM_ARCHER ) return ICN::PHANTOM_ARCHER_PORTRAIT;
     return id >= PEASANT && id <= WATER_ELEMENT ? ICN::MONH0000 + id - PEASANT : ICN::UNKNOWN;
 }
 
@@ -834,7 +867,11 @@ Funds Monster::GetUpgradeCost() const
         return {};
     }
 
-    return ( upgr.GetCost() - GetCost() ) * 2;
+    const int multiplier = fheroes2ex::ScenarioRules::get().upgradeCostDifferenceOnly() ? 1 : 2;
+    Funds cost = ( upgr.GetCost() - GetCost() ) * multiplier;
+    // Scenario overrides may make an upgraded unit cheaper than its base unit.
+    cost.Trim();
+    return cost;
 }
 
 uint32_t Monster::GetCountFromHitPoints( const Monster & mons, const uint32_t hp )
@@ -848,4 +885,10 @@ uint32_t Monster::GetCountFromHitPoints( const Monster & mons, const uint32_t hp
     const uint32_t remainder = hp % singleMonsterHP;
 
     return ( remainder > 0 ? quotient + 1 : quotient );
+}
+
+// AI purchasing preference; independent of a creature's battle abilities.
+bool Monster::isAIRecruitmentDeferred() const
+{
+    return fheroes2::getMonsterData( GetID() ).generalStats.aiDefenseOnlyRecruitment;
 }

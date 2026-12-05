@@ -46,7 +46,7 @@ enum class BuildingStatus : int32_t;
 class BuildingInfo
 {
 public:
-    BuildingInfo( const Castle & c, const BuildingType b );
+    BuildingInfo( Castle & c, const BuildingType b );
 
     uint32_t getBuilding() const
     {
@@ -65,6 +65,7 @@ public:
     static bool isDwelling( const uint32_t building );
     static std::string getBuildingDescription( const int race, const uint32_t buildingId );
     void Redraw() const;
+    void refreshStatus();
     bool QueueEventProcessing( fheroes2::ButtonBase & exitButton ) const;
     bool DialogBuyBuilding( bool buttons ) const;
 
@@ -74,11 +75,13 @@ private:
     void RedrawCaptain() const;
     std::string GetConditionDescription() const;
 
-    const Castle & castle;
+    Castle & castle;
     uint32_t _buildingType{ 0 };
+    bool _gildedStatue{ false };
     std::string description;
     fheroes2::Rect area;
     BuildingStatus _status;
+    bool _canTrade = false;
 };
 
 struct DwellingItem

@@ -22,7 +22,7 @@
     <ProjectGuid>{DD8F214C-C405-4951-8F98-66B969BA8E08}</ProjectGuid>
     <Keyword>Win32Proj</Keyword>
     <RootNamespace>fheroes2</RootNamespace>
-    <TargetName>fheroes2</TargetName>
+    <TargetName>fheroes2ex</TargetName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Label="Configuration">

@@ -71,6 +71,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "route.h"
+#include "scenario_rules.h"
 #include "settings.h"
 #include "skill.h"
 #include "spell.h"
@@ -317,6 +318,8 @@ namespace
         case Spell::VIEWRESOURCES:
         case Spell::VIEWTOWNS:
         case Spell::VISIONS:
+        case Spell::SCRY:
+        case Spell::CLAIRVOYANCE:
             return false;
         default:
             break;
@@ -429,8 +432,7 @@ namespace
         case MP2::OBJ_SHRINE_THIRD_CIRCLE: {
             const Spell & spell = getSpellFromTile( tile );
             if ( !spell.isValid() ) {
-                // The spell cannot be invalid!
-                assert( 0 );
+                // A random shrine can have no eligible spells under this ruleset.
                 return false;
             }
 
@@ -485,8 +487,7 @@ namespace
             const Skill::Secondary & skill = getSecondarySkillFromWitchsHut( tile );
             const int skillType = skill.Skill();
             if ( !skill.isValid() ) {
-                // How is it possible that no skill exist?
-                assert( 0 );
+                // Scenario bans can leave a hut without an eligible skill.
                 return false;
             }
 
@@ -508,8 +509,10 @@ namespace
                 return false;
             }
 
-            if ( ( skillType == Skill::Secondary::MYSTICISM || skillType == Skill::Secondary::EAGLE_EYE ) && !hero.HaveSpellBook() ) {
-                // It's useless to have Mysticism with no magic book in hands.
+            if ( ( skillType == Skill::Secondary::MYSTICISM || skillType == Skill::Secondary::EAGLE_EYE || skillType == Skill::Secondary::DIVINATION
+                   || skillType == Skill::Secondary::HEALING )
+                 && !hero.HaveSpellBook() ) {
+                // These skills require a spellbook.
                 return false;
             }
 
@@ -648,6 +651,10 @@ namespace
                 return isHeroStrongerThan( tile, ai, heroArmyStrength, AI::ARMY_ADVANTAGE_MEDIUM );
             }
 
+            if ( objectType == MP2::OBJ_DRAGON_CITY && fheroes2ex::ScenarioRules::get().blackDragonCities() && army.HasMonster( Monster::RED_DRAGON ) ) {
+                return true;
+            }
+
             return isArmyValuableToHire( army, kingdom, tile, armyStrengthThreshold );
         }
 
@@ -691,7 +698,7 @@ namespace
         case MP2::OBJ_PYRAMID:
             if ( !kingdom.isVisited( index, objectType ) && doesTileContainValuableItems( tile ) ) {
                 Army enemy( tile );
-                return enemy.isValid() && Skill::Level::EXPERT == hero.GetLevelSkill( Skill::Secondary::WISDOM )
+                return enemy.isValid() && hero.canLearnSpellFromPyramid( getSpellFromTile( tile ), tile.metadata()[1] == 2 )
                        && isHeroStrongerThan( tile, ai, heroArmyStrength, AI::ARMY_ADVANTAGE_LARGE );
             }
             break;
@@ -1082,6 +1089,11 @@ namespace
             }
             return hero.GetArmy().isMeleeDominantArmy() ? 100.0 : 500.0;
         }
+        case Skill::Secondary::ARMORER:
+            return hero.getAIRole() == Heroes::Role::COURIER || hero.getAIRole() == Heroes::Role::SCOUT ? 100.0 : 1000.0;
+        case Skill::Secondary::OFFENSE:
+            if ( hero.getAIRole() == Heroes::Role::COURIER || hero.getAIRole() == Heroes::Role::SCOUT ) return 100.0;
+            return hero.GetArmy().isMeleeDominantArmy() ? 1000.0 : 250.0;
         case Skill::Secondary::ESTATES: {
             const Heroes::Role role = hero.getAIRole();
             if ( role == Heroes::Role::CHAMPION || role == Heroes::Role::FIGHTER ) {
@@ -1107,7 +1119,16 @@ namespace
         case Skill::Secondary::MYSTICISM:
             return hero.HaveSpellBook() ? 500.0 : 100.0;
         case Skill::Secondary::EAGLE_EYE:
+        case Skill::Secondary::DIVINATION:
             return hero.HaveSpellBook() ? 250.0 : 0.0;
+        case Skill::Secondary::HEALING: {
+            if ( !hero.HaveSpellBook() ) {
+                return 100.0;
+            }
+            const auto spells = hero.getAllSpells();
+            const bool hasHealingSpell = std::any_of( spells.begin(), spells.end(), []( const Spell & spell ) { return spell.isRestore() || spell.isResurrect(); } );
+            return hasHealingSpell ? 750.0 : 250.0;
+        }
         case Skill::Secondary::DIPLOMACY:
             // discourage AI picking it up, but if it's already there prioritise leveling to save gold
             return level == Skill::Level::BASIC ? 100.0 : 1250.0;
@@ -1522,7 +1543,7 @@ double AI::Planner::getGeneralObjectValue( const Heroes & hero, const int32_t in
     case MP2::OBJ_SHRINE_SECOND_CIRCLE:
     case MP2::OBJ_SHRINE_THIRD_CIRCLE: {
         const Spell & spell = getSpellFromTile( tile );
-        return spell.getStrategicValue( hero.GetArmy().GetStrength(), hero.GetMaxSpellPoints(), hero.GetPower() );
+        return spell.isValid() ? spell.getStrategicValue( hero.GetArmy().GetStrength(), hero.GetMaxSpellPoints(), hero.GetPower() ) : 0;
     }
     case MP2::OBJ_ARENA:
     case MP2::OBJ_FORT:
@@ -1547,8 +1568,14 @@ double AI::Planner::getGeneralObjectValue( const Heroes & hero, const int32_t in
     case MP2::OBJ_TROLL_BRIDGE:
     case MP2::OBJ_WAGON_CAMP:
     case MP2::OBJ_WATER_ALTAR: {
+        const double upgradeValue = objectType == MP2::OBJ_DRAGON_CITY && fheroes2ex::ScenarioRules::get().blackDragonCities()
+                                        ? freeMonsterUpgradeModifier * getMonsterUpgradeValue( hero.GetArmy(), Monster::RED_DRAGON )
+                                        : 0.0;
         const Troop & troop = getTroopFromTile( tile );
         if ( !troop.isValid() ) {
+            if ( upgradeValue > 0.0 ) {
+                return upgradeValue;
+            }
             // This should not happen! The dwelling must have monsters to reach this code.
             assert( 0 );
             return -dangerousTaskPenalty;
@@ -1559,7 +1586,7 @@ double AI::Planner::getGeneralObjectValue( const Heroes & hero, const int32_t in
         uint32_t recruitTroopCount = hero.GetKingdom().GetFunds().getLowestQuotient( singleMonsterCost );
         if ( recruitTroopCount == 0 ) {
             // This can actually happen when AI spends some money in between visiting objects.
-            return -dangerousTaskPenalty;
+            return upgradeValue > 0.0 ? upgradeValue : -dangerousTaskPenalty;
         }
 
         const uint32_t availableTroopCount = troop.GetCount();
@@ -1567,7 +1594,7 @@ double AI::Planner::getGeneralObjectValue( const Heroes & hero, const int32_t in
             recruitTroopCount = availableTroopCount;
         }
 
-        return Troop{ troop.GetID(), recruitTroopCount }.GetStrength();
+        return upgradeValue + Troop{ troop.GetID(), recruitTroopCount }.GetStrength();
     }
     // These are dwellings where monsters can be hired for free.
     case MP2::OBJ_ARCHER_HOUSE:
@@ -2015,7 +2042,7 @@ double AI::Planner::getFighterObjectValue( const Heroes & hero, const int32_t in
         const Spell & spell = getSpellFromTile( tile );
         // This value needs a cap so that in games where there is a very strong AI opponent, E.G. Price of Loyalty scenario 8, the hero's most important
         // goal won't be to learn a level 4 spell. Thus we cap this value slightly lower than the value of a pyramid's 10000 because that has a level 5 spell.
-        return std::min( 8500.0, spell.getStrategicValue( hero.GetArmy().GetStrength(), hero.GetMaxSpellPoints(), hero.GetPower() ) * 1.1 );
+        return spell.isValid() ? std::min( 8500.0, spell.getStrategicValue( hero.GetArmy().GetStrength(), hero.GetMaxSpellPoints(), hero.GetPower() ) * 1.1 ) : 0;
     }
     case MP2::OBJ_ARENA:
     case MP2::OBJ_FORT:
@@ -2953,41 +2980,10 @@ void AI::Planner::HeroesActionComplete( Heroes & hero, const int32_t tileIndex, 
 
             reinforceCastle( *castle );
 
-            // If the hero has very little movement points, we can check whether it is worth keeping him in the castle for the next turn.
-            //
-            // Each step in monster speed gives 100 movement points (see Heroes::GetMaxMovePoints() method).
-            // So, we need to get the difference in speed between slowest and fastest units, and compare it with movement points left for this turn.
-            Army & heroArmy = hero.GetArmy();
-            const Troop * slowestTroop = heroArmy.GetSlowestTroop();
-            const Troop * fastestTroop = heroArmy.GetFastestTroop();
-
-            assert( slowestTroop != nullptr );
-            assert( fastestTroop != nullptr );
-
-            const uint32_t slowestSpeed{ slowestTroop->GetSpeed() };
-
-            uint32_t speedDifference{ fastestTroop->GetSpeed() - slowestSpeed };
-            if ( speedDifference * 100U >= hero.GetMovePoints() ) {
-                // Seems like leaving all slow units in the castle might give a movement boost next day.
-                const Troops castleBackup{ castle->GetArmy().getTroops() };
-                const Troops heroBackup{ heroArmy.getTroops() };
-
-                transferSlowestTroopsToGarrison( &hero, castle );
-
-                // Verify that the movement bonus is still applicable.
-                slowestTroop = heroArmy.GetSlowestTroop();
-                assert( slowestTroop != nullptr );
-
-                speedDifference = slowestTroop->GetSpeed() - slowestSpeed;
-                if ( speedDifference * 100U >= hero.GetMovePoints() ) {
-                    hero.SetModes( Heroes::SLEEPER );
-                    DEBUG_LOG( DBG_AI, DBG_TRACE, hero.GetName() << " stays in " << castle->GetName() << " castle till the next turn to get movement boost." )
-                }
-                else {
-                    // Nope. We can't get the movement bonus.
-                    castle->GetArmy().Assign( castleBackup );
-                    heroArmy.Assign( heroBackup );
-                }
+            // Stay if leaving slower troops gains at least as much movement as the hero has left today.
+            if ( transferSlowestTroopsToGarrison( &hero, castle, hero.GetMovePoints() ) ) {
+                hero.SetModes( Heroes::SLEEPER );
+                DEBUG_LOG( DBG_AI, DBG_TRACE, hero.GetName() << " stays in " << castle->GetName() << " castle till the next turn to get movement boost." )
             }
         }
         else {

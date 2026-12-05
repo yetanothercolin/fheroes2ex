@@ -46,6 +46,7 @@
 #include "rand.h"
 #include "serialize.h"
 #include "settings.h"
+#include "scenario_rules.h"
 #include "skill.h"
 #include "spell.h"
 #include "spell_book.h"
@@ -54,12 +55,32 @@
 #include "tools.h"
 #include "translations.h"
 #include "ui_dialog.h"
+#include "world.h"
 
 namespace
 {
     const std::map<ArtifactSetData, std::vector<int32_t>> artifactSets
         = { { ArtifactSetData( Artifact::BATTLE_GARB, gettext_noop( "The three Anduran artifacts magically combine into one." ) ),
-              { Artifact::HELMET_ANDURAN, Artifact::SWORD_ANDURAN, Artifact::BREASTPLATE_ANDURAN } } };
+              { Artifact::HELMET_ANDURAN, Artifact::SWORD_ANDURAN, Artifact::BREASTPLATE_ANDURAN } },
+            { ArtifactSetData( Artifact::BLACK_COWL,
+                               gettext_noop( "The Evil Eye, Arm of the Martyr and Spade of Necromancy combine into the Black Cowl." ) ),
+              { Artifact::EVIL_EYE, Artifact::ARM_MARTYR, Artifact::SPADE_NECROMANCY } },
+            { ArtifactSetData( Artifact::PANOPLY_DRAGON_SLAYER, gettext_noop( "Your armor and sword combine into the Panoply of the Dragon Slayer." ) ),
+              { Artifact::SPIKED_HELM, Artifact::SPIKED_SHIELD, Artifact::DRAGON_SWORD, Artifact::DIVINE_BREASTPLATE } },
+            { ArtifactSetData( Artifact::SOLMYRS_LAMP, gettext_noop( "The elemental artifacts combine into Solmyr's Lamp." ) ),
+              { Artifact::ELEMENTAL_RING, Artifact::BOOK_ELEMENTS, Artifact::LIGHTNING_ROD, Artifact::EVERCOLD_ICICLE, Artifact::EVERHOT_LAVA_ROCK, Artifact::HEART_FIRE, Artifact::HEART_ICE } },
+            { ArtifactSetData( Artifact::SPHERE_SUPPRESSION, gettext_noop( "The sphere, cloaks and pendants combine into the Sphere of Suppression." ) ),
+              { Artifact::SPHERE_NEGATION, Artifact::FIRE_CLOAK, Artifact::ICE_CLOAK, Artifact::PENDANT_LIFE, Artifact::PENDANT_DEATH } },
+            { ArtifactSetData( Artifact::WINGED_SANDALS, gettext_noop( "Your traveling equipment combines into the Winged Sandals." ) ),
+              { Artifact::NOMAD_BOOTS_MOBILITY, Artifact::TRAVELER_BOOTS_MOBILITY, Artifact::TRUE_COMPASS_MOBILITY, Artifact::SAILORS_ASTROLABE_MOBILITY } },
+            { ArtifactSetData( Artifact::SIEGE_MASTERS_ARSENAL, gettext_noop( "Your weapons and siege equipment combine into the Siege Master's Arsenal." ) ),
+              { Artifact::DEFENDER_HELM, Artifact::ARMORED_GAUNTLETS, Artifact::STEALTH_SHIELD, Artifact::THUNDER_MACE, Artifact::GIANT_FLAIL, Artifact::POWER_AXE,
+                Artifact::BALLISTA, Artifact::AMMO_CART, Artifact::GOLDEN_BOW } },
+            { ArtifactSetData( Artifact::GOLDEN_DOWN, gettext_noop( "The Endless Sack, Bag and Purse of Gold combine into the Golden Down." ) ),
+              { Artifact::ENDLESS_SACK_GOLD, Artifact::ENDLESS_BAG_GOLD, Artifact::ENDLESS_PURSE_GOLD } },
+            { ArtifactSetData( Artifact::CORNUCOPIA, gettext_noop( "The six endless resource artifacts combine into the Cornucopia." ) ),
+              { Artifact::ENDLESS_POUCH_SULFUR, Artifact::ENDLESS_VIAL_MERCURY, Artifact::ENDLESS_POUCH_GEMS, Artifact::ENDLESS_CORD_WOOD, Artifact::ENDLESS_CART_ORE,
+                Artifact::ENDLESS_POUCH_CRYSTAL } } };
 
     // TODO: this array is not used during gameplay but only during new map loading.
     //       If we decide to add objects / events that generate a random artifact after a new game started
@@ -95,6 +116,40 @@ const char * Artifact::GetName() const
     return _( fheroes2::getArtifactData( id ).untranslatedName );
 }
 
+const std::vector<int32_t> & fheroes2::getArtifactSetComponents( const int artifactId, const bool includeNavigationComponents )
+{
+    if ( artifactId == Artifact::WINGED_SANDALS && !includeNavigationComponents ) {
+        static const std::vector<int32_t> landComponents{ Artifact::NOMAD_BOOTS_MOBILITY, Artifact::TRAVELER_BOOTS_MOBILITY, Artifact::TRUE_COMPASS_MOBILITY };
+        return landComponents;
+    }
+
+    static const std::vector<int32_t> empty;
+    for ( const auto & [set, parts] : artifactSets ) {
+        if ( set._assembledArtifactID == artifactId ) return parts;
+    }
+    return empty;
+}
+
+std::string Artifact::getDescriptionWithComponents() const
+{
+    if ( id == CRYSTAL_BALL && fheroes2ex::ScenarioRules::get().isSpellEnabled( Spell::CLAIRVOYANCE ) ) {
+        return _( "The Crystal Ball grants permanent Clairvoyance: sight range +1, nearby neutral armies' intentions, and detailed enemy hero information. Scry reveals the entire world while carried. It also reveals nearby castle details." );
+    }
+    return fheroes2::getArtifactData( id ).getDescription( ext );
+}
+
+std::vector<int32_t> Artifact::getSpellIds() const
+{
+    std::vector<int32_t> spells;
+    for ( const auto & bonus : fheroes2::getArtifactData( id ).bonuses ) {
+        if ( bonus.type == fheroes2::ArtifactBonusType::ADD_SPELL ) {
+            const int spell = bonus.value == Spell::NONE ? ext : bonus.value;
+            if ( spell > Spell::NONE && spell < Spell::SPELL_COUNT ) spells.push_back( spell );
+        }
+    }
+    return spells;
+}
+
 bool Artifact::isUltimate() const
 {
     switch ( id ) {
@@ -106,6 +161,8 @@ bool Artifact::isUltimate() const
     case ULTIMATE_STAFF:
     case ULTIMATE_CROWN:
     case GOLDEN_GOOSE:
+    case ARMAGEDDONS_BLADE:
+    case SWORD_OF_FROST:
         return true;
     default:
         break;
@@ -149,6 +206,10 @@ int Artifact::LoyaltyLevel() const
 
 int Artifact::Level() const
 {
+    if ( id == ARMAGEDDONS_BLADE || id == SWORD_OF_FROST ) {
+        return fheroes2ex::ScenarioRules::get().ultimateSwords() ? ART_ULTIMATE : ART_NORANDOM;
+    }
+    if ( isExtendedCombination() ) return ART_NORANDOM;
     if ( isUltimate() ) {
         return ART_ULTIMATE;
     }
@@ -266,9 +327,14 @@ int Artifact::Level() const
     return ART_NONE;
 }
 
+double Artifact::getArmyStrengthMultiplier() const
+{
+    return id == ARMAGEDDONS_BLADE || id == SWORD_OF_FROST ? 50.0 : 1.0;
+}
+
 double Artifact::getArtifactValue() const
 {
-    double artifactValue = 0;
+    double artifactValue = isExtendedCombination() ? 10 : 0;
     const fheroes2::ArtifactData & data = fheroes2::getArtifactData( id );
     const std::vector<fheroes2::ArtifactBonus> & bonuses = data.bonuses;
     const std::vector<fheroes2::ArtifactCurse> & curses = data.curses;
@@ -296,6 +362,7 @@ double Artifact::getArtifactValue() const
         case fheroes2::ArtifactBonusType::COLD_SPELL_EXTRA_EFFECTIVENESS_PERCENT:
         case fheroes2::ArtifactBonusType::FIRE_SPELL_EXTRA_EFFECTIVENESS_PERCENT:
         case fheroes2::ArtifactBonusType::LIGHTNING_SPELL_EXTRA_EFFECTIVENESS_PERCENT:
+        case fheroes2::ArtifactBonusType::ELEMENTAL_SPELL_EXTRA_EFFECTIVENESS_PERCENT:
         case fheroes2::ArtifactBonusType::RESURRECT_SPELL_EXTRA_EFFECTIVENESS_PERCENT:
         case fheroes2::ArtifactBonusType::SUMMONING_SPELL_EXTRA_EFFECTIVENESS_PERCENT:
             artifactValue += static_cast<double>( bonus.value ) / 50.0;
@@ -325,6 +392,9 @@ double Artifact::getArtifactValue() const
             break;
         case fheroes2::ArtifactBonusType::MAXIMUM_MORALE:
         case fheroes2::ArtifactBonusType::DISABLE_ALL_SPELL_COMBAT_CASTING:
+        case fheroes2::ArtifactBonusType::IGNORE_MOAT:
+            artifactValue += 5;
+            break;
         case fheroes2::ArtifactBonusType::MAXIMUM_LUCK:
             artifactValue += 3;
             break;
@@ -378,7 +448,7 @@ double Artifact::getArtifactValue() const
         }
     }
 
-    return artifactValue;
+    return artifactValue * getArmyStrengthMultiplier();
 }
 
 void Artifact::SetSpell( const int v )
@@ -390,9 +460,17 @@ void Artifact::SetSpell( const int v )
     }
 
     switch ( v ) {
-    case Spell::RANDOM:
-        ext = Spell::getRandomSpell( static_cast<int>( Rand::Get( 1, 5 ) ) ).GetID();
+    case Spell::RANDOM: {
+        std::vector<int> levels;
+        for ( int level = 1; level <= 5; ++level ) {
+            const auto spells = Spell::getAllSpellIdsSuitableForSpellBook( level );
+            if ( std::any_of( spells.begin(), spells.end(), []( const int spell ) {
+                return fheroes2ex::ScenarioRules::get().isSpellAllowed( spell, Spell::Source::Artifact );
+            } ) ) levels.push_back( level );
+        }
+        ext = levels.empty() ? Spell::NONE : Spell::getRandomSpell( Rand::Get( levels ), Spell::Source::Artifact ).GetID();
         break;
+    }
     case Spell::RANDOM1:
         ext = Spell::getRandomSpell( 1 ).GetID();
         break;
@@ -412,6 +490,9 @@ void Artifact::SetSpell( const int v )
         ext = v;
         break;
     }
+    // An explicitly random scroll can have no eligible spell under the rules.
+    // Treat it as an absent reward rather than constructing an invalid scroll.
+    if ( ext == Spell::NONE ) Reset();
 }
 
 int32_t Artifact::getSpellId() const
@@ -431,6 +512,11 @@ int32_t Artifact::getSpellId() const
     return Spell::NONE;
 }
 
+bool Artifact::isAvailableForRandom() const
+{
+    return isValid() && ( world.usesNavigation() || ( id != SAILORS_ASTROLABE_MOBILITY && id != MASTHEAD ) );
+}
+
 int32_t Artifact::Rand( ArtLevel lvl )
 {
     std::vector<int32_t> v;
@@ -440,7 +526,7 @@ int32_t Artifact::Rand( ArtLevel lvl )
     for ( int32_t art = UNKNOWN + 1; art < ARTIFACT_COUNT; ++art ) {
         const Artifact artifact{ art };
 
-        if ( artifact.isValid() && ( lvl & artifact.Level() ) && !( artifactGlobalStatus[art] & ART_RNDDISABLED ) && !( artifactGlobalStatus[art] & ART_RNDUSED ) ) {
+        if ( artifact.isAvailableForRandom() && ( lvl & artifact.Level() ) && !( artifactGlobalStatus[art] & ART_RNDDISABLED ) && !( artifactGlobalStatus[art] & ART_RNDUSED ) ) {
             v.push_back( art );
         }
     }
@@ -449,7 +535,7 @@ int32_t Artifact::Rand( ArtLevel lvl )
         for ( int32_t art = UNKNOWN + 1; art < ARTIFACT_COUNT; ++art ) {
             const Artifact artifact{ art };
 
-            if ( artifact.isValid() && ( lvl & artifact.Level() ) && !( artifactGlobalStatus[art] & ART_RNDDISABLED ) ) {
+            if ( artifact.isAvailableForRandom() && ( lvl & artifact.Level() ) && !( artifactGlobalStatus[art] & ART_RNDDISABLED ) ) {
                 v.push_back( art );
             }
         }
@@ -461,8 +547,20 @@ int32_t Artifact::Rand( ArtLevel lvl )
     return res;
 }
 
+uint32_t Artifact::IndexSpriteMap() const
+{
+    if ( hasExtendedArtwork() ) {
+        return 209U + 2U * static_cast<uint32_t>( id - BLACK_COWL );
+    }
+    return id == MAGIC_BOOK ? 207U : 2U * static_cast<uint32_t>( id ) - 1U;
+}
+
 Artifact Artifact::getArtifactFromMapSpriteIndex( const uint32_t index )
 {
+    const uint32_t first = Artifact( BLACK_COWL ).IndexSpriteMap();
+    if ( index >= first && index <= Artifact( SWORD_OF_FROST ).IndexSpriteMap() && ( index - first ) % 2 == 0 ) {
+        return { BLACK_COWL + static_cast<int32_t>( ( index - first ) / 2 ) };
+    }
     // Add 1 to all values to properly convert from the old map format.
     if ( ( index < 162 ) || ( Settings::Get().isPriceOfLoyaltySupported() && index > 171 && index < 206 ) ) {
         return { static_cast<int32_t>( index - 1 ) / 2 + 1 };
@@ -501,7 +599,8 @@ Artifact Artifact::getArtifactFromMapSpriteIndex( const uint32_t index )
 
 const char * Artifact::getDiscoveryDescription( const Artifact & art )
 {
-    return _( fheroes2::getArtifactData( art.GetID() ).untranslatedDiscoveryEventDescription );
+    const char * description = fheroes2::getArtifactData( art.GetID() ).untranslatedDiscoveryEventDescription;
+    return description == nullptr ? nullptr : _( description );
 }
 
 OStreamBase & operator<<( OStreamBase & stream, const Artifact & art )
@@ -523,7 +622,8 @@ bool BagArtifacts::ContainSpell( const int spellId ) const
     assert( spellId > Spell::NONE && spellId < Spell::SPELL_COUNT );
 
     for ( const Artifact & artifact : *this ) {
-        if ( artifact.getSpellId() == spellId ) {
+        const auto spells = artifact.getSpellIds();
+        if ( std::find( spells.begin(), spells.end(), spellId ) != spells.end() ) {
             return true;
         }
     }
@@ -759,9 +859,8 @@ std::vector<int32_t> BagArtifacts::getTotalArtifactMultipliedPercent( const fher
         }
 
         const std::vector<fheroes2::ArtifactBonus> & bonuses = fheroes2::getArtifactData( artifactId ).bonuses;
-        auto bonusIter = std::find( bonuses.begin(), bonuses.end(), fheroes2::ArtifactBonus( bonus ) );
-        if ( bonusIter != bonuses.end() ) {
-            values.emplace_back( bonusIter->value );
+        for ( const auto & entry : bonuses ) {
+            if ( entry.type == bonus ) values.emplace_back( entry.value );
         }
     }
 
@@ -1384,10 +1483,14 @@ std::set<ArtifactSetData> BagArtifacts::assembleArtifactSetIfPossible()
 {
     std::set<ArtifactSetData> assembledArtifactSets;
 
-    for ( const auto & setData : artifactSets ) {
+    for ( const auto & [set, parts] : artifactSets ) {
+        if ( Artifact( set._assembledArtifactID ).isExtendedCombination() && !fheroes2ex::ScenarioRules::get().extendedArtifactCombinations() ) continue;
+        const auto & components = set._assembledArtifactID == Artifact::WINGED_SANDALS && !world.usesNavigation()
+                                      ? fheroes2::getArtifactSetComponents( set._assembledArtifactID, false )
+                                      : parts;
         bool foundAllArtifacts = true;
         while ( foundAllArtifacts ) {
-            for ( const int artifactId : setData.second ) {
+            for ( const int artifactId : components ) {
                 if ( std::find( begin(), end(), Artifact( artifactId ) ) == end() ) {
                     foundAllArtifacts = false;
                     break;
@@ -1399,12 +1502,12 @@ std::set<ArtifactSetData> BagArtifacts::assembleArtifactSetIfPossible()
 
             // At this point, we have confirmed that all the artifact parts are present
             // so remove the parts and then add the assembled artifact to BagArtifacts
-            for ( const int artifactId : setData.second ) {
+            for ( const int artifactId : components ) {
                 RemoveArtifact( artifactId );
             }
 
-            assembledArtifactSets.insert( setData.first );
-            PushArtifact( setData.first._assembledArtifactID );
+            assembledArtifactSets.insert( set );
+            PushArtifact( set._assembledArtifactID );
         }
     }
 

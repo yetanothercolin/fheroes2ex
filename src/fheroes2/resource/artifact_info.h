@@ -92,7 +92,12 @@ namespace fheroes2
         VIEW_MONSTER_INFORMATION,
         DISABLE_ALL_SPELL_COMBAT_CASTING,
         MAXIMUM_MORALE,
-        MAXIMUM_LUCK
+        MAXIMUM_LUCK,
+
+        // Multiplied across different artifact types. Appended to preserve existing bonus IDs.
+        ELEMENTAL_SPELL_EXTRA_EFFECTIVENESS_PERCENT,
+        // Unique per hero; no value required.
+        IGNORE_MOAT
     };
 
     enum class ArtifactCurseType : int32_t
@@ -195,6 +200,7 @@ namespace fheroes2
     };
 
     const ArtifactData & getArtifactData( const int artifactId );
+    const std::vector<int32_t> & getArtifactSetComponents( int artifactId, bool includeNavigationComponents = true );
 
     std::string getArtifactDescription( const int artifactId );
 }

@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "army.h"
+#include "scenario_rules.h"
 #include "army_troop.h"
 #include "artifact.h"
 #include "castle.h"
@@ -127,8 +128,7 @@ namespace
 
         static_assert( std::is_same_v<decltype( Maps::Tile::updateTileObjectIcnIndex ), void( Maps::Tile &, uint32_t, uint8_t )> );
 
-        // Please refer to ICN::OBJNARTI for artifact images. Since in the original game artifact UID start from 0 we have to deduct 1 from the current artifact ID.
-        const uint32_t artSpriteIndex = ( art.GetID() - 1 ) * 2 + 1;
+        const uint32_t artSpriteIndex = art.IndexSpriteMap();
 
         assert( artSpriteIndex > std::numeric_limits<uint8_t>::min() && artSpriteIndex <= std::numeric_limits<uint8_t>::max() );
 
@@ -402,13 +402,17 @@ namespace Maps
         return { Spell::NONE };
     }
 
-    void setSpellOnTile( Tile & tile, const int spellId )
+    void setSpellOnTile( Tile & tile, const int spellId, const bool manuallyAssigned )
     {
         switch ( tile.getMainObjectType( false ) ) {
         case MP2::OBJ_SHRINE_FIRST_CIRCLE:
         case MP2::OBJ_SHRINE_SECOND_CIRCLE:
         case MP2::OBJ_SHRINE_THIRD_CIRCLE:
+            tile.metadata()[1] = manuallyAssigned ? 2 : 1;
+            tile.metadata()[0] = spellId;
+            break;
         case MP2::OBJ_PYRAMID:
+            tile.metadata()[1] = manuallyAssigned ? 2 : 1;
             tile.metadata()[0] = spellId;
             break;
         case MP2::OBJ_ARTIFACT:
@@ -537,7 +541,7 @@ namespace Maps
         case MP2::OBJ_TROLL_BRIDGE:
             return { Monster::TROLL };
         case MP2::OBJ_DRAGON_CITY:
-            return { Monster::RED_DRAGON };
+            return { fheroes2ex::ScenarioRules::get().blackDragonCities() ? Monster::BLACK_DRAGON : Monster::RED_DRAGON };
         case MP2::OBJ_CITY_OF_DEAD:
             return { Monster::POWER_LICH };
         case MP2::OBJ_GENIE_LAMP:
@@ -716,6 +720,17 @@ namespace Maps
         return { static_cast<int>( tile.metadata()[0] ), Skill::Level::BASIC };
     }
 
+    void setRandomWitchHutSkill( Tile & tile, const std::vector<int32_t> & skills )
+    {
+        assert( tile.getMainObjectType( false ) == MP2::OBJ_WITCHS_HUT );
+        auto allowed = skills;
+        allowed.erase( std::remove_if( allowed.begin(), allowed.end(), []( const int skill ) { return !GameStatic::isSecondarySkillAvailableForRandom( skill ); } ),
+                       allowed.end() );
+        tile.metadata()[0] = allowed.empty() ? Skill::Secondary::UNKNOWN : Rand::Get( allowed );
+        // Preserve an intentionally empty map-defined pool when generic object initialization runs afterwards.
+        tile.metadata()[1] = 1;
+    }
+
     void setResourceOnTile( Tile & tile, const int resourceType, uint32_t value )
     {
         tile.metadata()[0] = resourceType;
@@ -788,6 +803,27 @@ namespace Maps
     void setColorOnTile( const Tile & tile, const PlayerColor color )
     {
         world.CaptureObject( tile.GetIndex(), color );
+    }
+
+    void captureDwellingOnTile( Tile & tile )
+    {
+        const auto object = tile.getMainObjectType( false );
+        assert( object == MP2::OBJ_DRAGON_CITY || object == MP2::OBJ_CITY_OF_DEAD || object == MP2::OBJ_TROLL_BRIDGE );
+        if ( getColorFromTile( tile ) == PlayerColor::NONE && object == MP2::OBJ_DRAGON_CITY && fheroes2ex::ScenarioRules::get().blackDragonCities() ) {
+            setMonsterCountOnTile( tile, 1 );
+        }
+        // Gray ownership unlocks recruitment and upgrades for every player.
+        setColorOnTile( tile, PlayerColor::UNUSED );
+    }
+
+    bool upgradeArmyAtDragonCity( const Tile & tile, Army & army )
+    {
+        if ( !fheroes2ex::ScenarioRules::get().blackDragonCities() || tile.getMainObjectType( false ) != MP2::OBJ_DRAGON_CITY
+             || getColorFromTile( tile ) == PlayerColor::NONE || !army.HasMonster( Monster::RED_DRAGON ) ) {
+            return false;
+        }
+        army.UpgradeMonsters( Monster::RED_DRAGON );
+        return true;
     }
 
     void setBarrierColorOnTile( Tile & tile, const int barrierColor )
@@ -993,10 +1029,10 @@ namespace Maps
 
         case MP2::OBJ_DRAGON_CITY:
             if ( isFirstLoad ) {
-                count = 2;
+                count = fheroes2ex::ScenarioRules::get().blackDragonCities() ? 1 : 2;
             }
             else if ( getColorFromTile( tile ) != PlayerColor::NONE ) {
-                // If the Dragon City has been captured or has 0 creatures, its population is increased by 1 dragon per week.
+                // An unlocked Dragon City gains one dragon per week, including when empty.
                 ++count;
             }
 
@@ -1017,42 +1053,46 @@ namespace Maps
         switch ( tile.getMainObjectType( false ) ) {
         case MP2::OBJ_WITCHS_HUT:
             static_assert( Skill::Secondary::UNKNOWN == 0, "You are breaking the logic by changing the Skill::Secondary::UNKNOWN value!" );
-            if ( tile.metadata()[0] != Skill::Secondary::UNKNOWN ) {
-                // The skill has been set externally.
+            if ( tile.metadata()[0] != Skill::Secondary::UNKNOWN || tile.metadata()[1] != 0 ) {
+                // The skill (or an empty pool) has been set externally.
+                if ( tile.metadata()[0] != Skill::Secondary::UNKNOWN && tile.metadata()[1] == 0 ) tile.metadata()[1] = 2;
                 break;
             }
 
-            tile.metadata()[0] = Rand::Get( GameStatic::getSecondarySkillsForWitchsHut() );
+            setRandomWitchHutSkill( tile, GameStatic::getSecondarySkillsForWitchsHut() );
             break;
 
         case MP2::OBJ_SHRINE_FIRST_CIRCLE:
             static_assert( Spell::NONE == 0, "You are breaking the logic by changing the Spell::NONE value!" );
-            if ( tile.metadata()[0] != Spell::NONE ) {
+            if ( tile.metadata()[0] != Spell::NONE || tile.metadata()[1] != 0 ) {
                 // The spell has been set externally.
+                if ( tile.metadata()[0] != Spell::NONE && tile.metadata()[1] == 0 ) tile.metadata()[1] = 2;
                 break;
             }
 
-            setSpellOnTile( tile, Spell::getRandomSpell( 1 ).GetID() );
+            setSpellOnTile( tile, Spell::getRandomSpell( 1, Spell::Source::AdventureGuild ).GetID(), false );
             break;
 
         case MP2::OBJ_SHRINE_SECOND_CIRCLE:
             static_assert( Spell::NONE == 0, "You are breaking the logic by changing the Spell::NONE value!" );
-            if ( tile.metadata()[0] != Spell::NONE ) {
+            if ( tile.metadata()[0] != Spell::NONE || tile.metadata()[1] != 0 ) {
                 // The spell has been set externally.
+                if ( tile.metadata()[0] != Spell::NONE && tile.metadata()[1] == 0 ) tile.metadata()[1] = 2;
                 break;
             }
 
-            setSpellOnTile( tile, Spell::getRandomSpell( 2 ).GetID() );
+            setSpellOnTile( tile, Spell::getRandomSpell( 2, Spell::Source::AdventureGuild ).GetID(), false );
             break;
 
         case MP2::OBJ_SHRINE_THIRD_CIRCLE:
             static_assert( Spell::NONE == 0, "You are breaking the logic by changing the Spell::NONE value!" );
-            if ( tile.metadata()[0] != Spell::NONE ) {
+            if ( tile.metadata()[0] != Spell::NONE || tile.metadata()[1] != 0 ) {
                 // The spell has been set externally.
+                if ( tile.metadata()[0] != Spell::NONE && tile.metadata()[1] == 0 ) tile.metadata()[1] = 2;
                 break;
             }
 
-            setSpellOnTile( tile, Spell::getRandomSpell( 3 ).GetID() );
+            setSpellOnTile( tile, Spell::getRandomSpell( 3, Spell::Source::AdventureGuild ).GetID(), false );
             break;
 
         case MP2::OBJ_SKELETON: {
@@ -1119,14 +1159,21 @@ namespace Maps
             }
 
             if ( art == Artifact::SPELL_SCROLL ) {
-                static_assert( Spell::FIREBALL < Spell::SETWGUARDIAN, "The order of spell IDs has been changed, check the logic below" );
+                static_assert( Spell::FIREBALL < Spell::SPELL_COUNT, "The order of spell IDs has been changed, check the logic below" );
 
                 // Spell ID has a value of 1 bigger than in the original game.
                 Artifact tempArt( art );
                 tempArt.SetSpell( static_cast<int>( tile.metadata()[0] ) + 1 );
+                if ( !tempArt.isValid() ) {
+                    removeMainObjectFromTile( tile );
+                    resetObjectMetadata( tile );
+                    tile.updateObjectType();
+                    return;
+                }
 
-                const uint32_t spell
-                    = std::clamp( static_cast<uint32_t>( tempArt.getSpellId() ), static_cast<uint32_t>( Spell::FIREBALL ), static_cast<uint32_t>( Spell::SETWGUARDIAN ) );
+                // The original game's last spell is not the end of the extension spell catalog.
+                const uint32_t spell = std::clamp( static_cast<uint32_t>( tempArt.getSpellId() ), static_cast<uint32_t>( Spell::FIREBALL ),
+                                                   static_cast<uint32_t>( Spell::SPELL_COUNT - 1 ) );
 
                 tile.metadata()[1] = spell;
                 tile.metadata()[2] = static_cast<uint32_t>( ArtifactCaptureCondition::CONTAINS_SPELL );
@@ -1412,13 +1459,14 @@ namespace Maps
 
         case MP2::OBJ_PYRAMID:
             static_assert( Spell::NONE == 0, "You are breaking the logic by changing the Spell::NONE value!" );
-            if ( tile.metadata()[0] != Spell::NONE ) {
+            if ( tile.metadata()[0] != Spell::NONE || tile.metadata()[1] != 0 ) {
                 // The spell has been set externally.
+                if ( tile.metadata()[0] != Spell::NONE && tile.metadata()[1] == 0 ) tile.metadata()[1] = 2;
                 break;
             }
 
             // Random spell of level 5.
-            setSpellOnTile( tile, Spell::getRandomSpell( 5 ).GetID() );
+            setSpellOnTile( tile, Spell::getRandomSpell( 5, Spell::Source::Pyramid ).GetID(), false );
             break;
 
         case MP2::OBJ_DAEMON_CAVE:
@@ -1715,8 +1763,17 @@ namespace Maps
             return;
         }
 
-        const uint32_t bonusUnit = ( Rand::Get( 1, 7 ) <= ( beforeTroopCount % 7 ) ) ? 1 : 0;
-        uint32_t troopGrowth{ beforeTroopCount / 7 + bonusUnit };
+        const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( troop.GetID() );
+        uint32_t troopGrowth = 0;
+        if ( ( patch && patch->wanderingGrowthPercent ) || troop.GetID() == Monster::FROST_WYRM ) {
+            const uint32_t percent = patch && patch->wanderingGrowthPercent ? *patch->wanderingGrowthPercent : 1;
+            const uint64_t growth = static_cast<uint64_t>( beforeTroopCount ) * percent;
+            troopGrowth = static_cast<uint32_t>( growth / 100 ) + ( Rand::Get( 1, 100 ) <= growth % 100 ? 1 : 0 );
+        }
+        else {
+            const uint32_t bonusUnit = ( Rand::Get( 1, 7 ) <= ( beforeTroopCount % 7 ) ) ? 1 : 0;
+            troopGrowth = beforeTroopCount / 7 + bonusUnit;
+        }
         troopGrowth = std::min( troopGrowth, monsterLimit - beforeTroopCount );
 
         const uint32_t afterTroopCount{ beforeTroopCount + troopGrowth };

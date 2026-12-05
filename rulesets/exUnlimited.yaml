@@ -1,0 +1,11 @@
+# Adds extended combination artifacts, the buried ultimate swords and Frost Wyrms to exCasters.
+import: [exCasters]
+version: 1
+
+artifacts:
+  extended_combinations: true
+  ultimate_swords: true
+
+units:
+  frost_wyrm:
+    enabled: true

@@ -42,6 +42,8 @@ class OStreamBase;
 
 enum class PlayerColor : uint8_t;
 
+namespace fheroes2ex { struct HeroClass; }
+
 namespace fheroes2
 {
     class Image;
@@ -49,6 +51,7 @@ namespace fheroes2
 
 class Army;
 class Castle;
+class Troop;
 
 enum
 {
@@ -83,6 +86,8 @@ public:
         HEROES
     };
 
+    virtual const fheroes2ex::HeroClass * getHeroClass() const { return nullptr; }
+    const char * getClassName() const;
     virtual const std::string & GetName() const = 0;
     virtual PlayerColor GetColor() const = 0;
     int GetControl() const override = 0;
@@ -94,6 +99,10 @@ public:
     virtual uint32_t GetMaxSpellPoints() const = 0;
 
     virtual int GetLevelSkill( int skill ) const = 0;
+    virtual int getEffectiveSecondarySkillLevel( int skill ) const;
+    int getArtifactSecondarySkillLevel( int skill ) const;
+    // Perceived strength only; never modifies damage, hit points or other combat stats.
+    double getArmyStrengthMultiplier() const;
     virtual uint32_t GetSecondarySkillValue( int skill ) const = 0;
 
     virtual void ActionAfterBattle() = 0;
@@ -114,6 +123,9 @@ public:
     int GetMoraleModificator( std::string * = nullptr ) const;
     int GetLuckModificator( std::string * = nullptr ) const;
     double GetMagicStrategicValue( const double armyStrength ) const;
+    int getNecromancyCreatureId() const;
+    uint32_t raiseNecromancyTroops( uint32_t enemyTroopsKilled );
+    Troop raiseSwordTroops( uint64_t casualtyHitPoints );
 
     uint32_t GetSpellPoints() const
     {
@@ -124,9 +136,12 @@ public:
     uint32_t getManaIndexSprite() const;
 
     bool HaveSpellPoints( const Spell & spell ) const;
+    uint32_t getBattleSpellCostReduction() const;
     bool haveMovePoints( const Spell & spell ) const;
     bool CanCastSpell( const Spell & spell, std::string * res = nullptr ) const;
     bool CanLearnSpell( const Spell & spell ) const;
+    bool canLearnSpellFromPyramid( const Spell & spell, bool manuallyAssigned = false ) const;
+    bool learnSpellFromPyramid( const Spell & spell, bool manuallyAssigned = false );
     void SpellCasted( const Spell & spell );
     void SetSpellPoints( const uint32_t points )
     {
@@ -153,7 +168,12 @@ public:
     }
 
     bool HaveSpell( const Spell & spell, const bool skipBag = false ) const;
-    void AppendSpellToBook( const Spell &, const bool withoutWisdom = false );
+    bool hasEmpoweredArmageddon() const;
+    void AppendSpellToBook( const Spell &, bool withoutWisdom = false );
+    bool removeSpellFromBook( const Spell & spell )
+    {
+        return _spellBook.removeSpell( spell );
+    }
     void AppendSpellsToBook( const SpellStorage &, const bool withoutWisdom = false );
 
     // Adds the spell book to the artifact bag if it is not already there. Returns true if the spell book was actually added to the artifact bag, otherwise returns false.
@@ -173,7 +193,7 @@ public:
 
     bool hasArtifact( const Artifact & art ) const;
 
-    void LoadDefaults( const int type, const int race );
+    void LoadDefaults( const int type, const int race, const fheroes2ex::HeroClass * profile = nullptr );
 
 protected:
     friend OStreamBase & operator<<( OStreamBase & stream, const HeroBase & hero );

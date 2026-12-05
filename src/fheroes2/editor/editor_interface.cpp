@@ -928,7 +928,7 @@ namespace
 
             for ( int32_t monsterId = Monster::UNKNOWN + 1; monsterId < Monster::MONSTER_COUNT; ++monsterId ) {
                 const Monster temp{ monsterId };
-                if ( temp.isValid() && temp.GetRandomUnitLevel() == level ) {
+                if ( temp.isRandomPoolEligible() && temp.GetRandomUnitLevel() == level ) {
                     allowedMonsters.emplace_back( monsterId );
                 }
             }
@@ -936,7 +936,7 @@ namespace
         }
         case MP2::OBJ_RANDOM_MONSTER: {
             for ( int32_t monsterId = Monster::UNKNOWN + 1; monsterId < Monster::MONSTER_COUNT; ++monsterId ) {
-                if ( Monster{ monsterId }.isValid() ) {
+                if ( Monster{ monsterId }.isRandomPoolEligible() ) {
                     allowedMonsters.emplace_back( monsterId );
                 }
             }

@@ -490,6 +490,16 @@ public:
         return _waterPercentage;
     }
 
+    bool usesNavigation() const
+    {
+        return _hasWaterTravel;
+    }
+
+    bool usesPathfinding() const
+    {
+        return _hasPenalizedTerrain;
+    }
+
     double getLandRoughness() const
     {
         return _landRoughness;
@@ -524,8 +534,11 @@ public:
 private:
     World() = default;
 
-    void Defaults();
+    void Defaults( bool initializeHeroes = true );
     void Reset();
+    void _initializeTravelRules();
+    bool _detectWaterTravel() const;
+    void _loadMP2Hero( int32_t tileIndex, const std::vector<uint8_t> & data );
     void _monthOfMonstersAction( const Monster & mons );
 
     bool ProcessNewMP2Map( const std::string & filename, const bool checkPoLObjects );
@@ -571,6 +584,8 @@ private:
     int32_t heroIdAsLossCondition = Heroes::UNKNOWN;
 
     MapObjects map_objects;
+    bool _hasWaterTravel{ true };
+    bool _hasPenalizedTerrain{ true };
 
     uint32_t _seed{ 0 }; // Map seed
 

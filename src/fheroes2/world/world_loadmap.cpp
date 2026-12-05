@@ -33,6 +33,7 @@
 #include <ostream>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -42,6 +43,7 @@
 #include "campaign_scenariodata.h"
 #include "castle.h"
 #include "color.h"
+#include "dialog.h"
 #include "direction.h"
 #include "game_language.h"
 #include "game_over.h"
@@ -64,10 +66,13 @@
 #include "race.h"
 #include "rand.h"
 #include "resource.h"
+#include "scenario_rules.h"
+#include "ruleset_catalog.h"
 #include "serialize.h"
 #include "settings.h"
 #include "skill.h"
 #include "spell.h"
+#include "ui_dialog.h"
 #include "ui_language.h"
 #include "world.h" // IWYU pragma: associated
 #include "world_object_uid.h"
@@ -75,6 +80,17 @@
 namespace
 {
     const int32_t ultimateArtifactOffset = 9;
+
+    bool loadScenarioRules( const std::string & filename )
+    {
+        std::string error;
+        if ( !fheroes2ex::loadGameRules( filename, error ) ) {
+            ERROR_LOG( "Cannot load scenario rules: " << error )
+            fheroes2::showStandardTextMessage( "Cannot load ruleset", error, Dialog::OK );
+            return false;
+        }
+        return true;
+    }
 
     Artifact getUltimateArtifact()
     {
@@ -141,7 +157,12 @@ namespace
 bool World::LoadMapMP2( const std::string & filename, const bool isOriginalMp2File )
 {
     Reset();
-    Defaults();
+    fheroes2ex::ScenarioRules::reset();
+    if ( !loadScenarioRules( filename ) ) {
+        return false;
+    }
+    const bool adaptToTerrain = fheroes2ex::ScenarioRules::get().adaptToTerrain();
+    Defaults( !adaptToTerrain );
 
     StreamFile fs;
     if ( !fs.open( filename, "rb" ) ) {
@@ -458,7 +479,8 @@ bool World::LoadMapMP2( const std::string & filename, const bool isOriginalMp2Fi
         infoBlockCount = 256 * h + l - 1;
     }
 
-    // castle or heroes or (events, rumors, etc)
+    // Read castles before initializing heroes, so default skills use the scenario's water access.
+    std::vector<std::pair<int32_t, std::vector<uint8_t>>> heroBlocks;
     for ( uint32_t i = 0; i < infoBlockCount; ++i ) {
         int32_t objectTileId = -1;
 
@@ -468,7 +490,7 @@ bool World::LoadMapMP2( const std::string & filename, const bool isOriginalMp2Fi
             continue;
         }
 
-        const std::vector<uint8_t> pblock = fs.getRaw( blockSize );
+        std::vector<uint8_t> pblock = fs.getRaw( blockSize );
 
         for ( const int32_t tileId : vec_object ) {
             const Maps::Tile & tile = vec_tiles[tileId];
@@ -526,99 +548,12 @@ bool World::LoadMapMP2( const std::string & filename, const bool isOriginalMp2Fi
                 }
                 break;
             case MP2::OBJ_JAIL:
-                if ( MP2::MP2_HEROES_STRUCTURE_SIZE != pblock.size() ) {
-                    DEBUG_LOG( DBG_GAME, DBG_WARN,
-                               "Invalid MP2 file format: expected minimum size of Jail structure is " << MP2::MP2_HEROES_STRUCTURE_SIZE << " while loaded size is "
-                                                                                                      << pblock.size() )
-                }
-                else {
-                    // Byte 60 contains race type information.
-                    const uint8_t raceId = pblock[60];
-                    int raceType = Race::KNGT;
-                    switch ( raceId ) {
-                    case 0:
-                        raceType = Race::KNGT;
-                        break;
-                    case 1:
-                        raceType = Race::BARB;
-                        break;
-                    case 2:
-                        raceType = Race::SORC;
-                        break;
-                    case 3:
-                        raceType = Race::WRLK;
-                        break;
-                    case 4:
-                        raceType = Race::WZRD;
-                        break;
-                    case 5:
-                        raceType = Race::NECR;
-                        break;
-                    default:
-                        DEBUG_LOG( DBG_GAME, DBG_WARN, "Invalid MP2 file format: unknown race ID for Jail hero " << static_cast<int>( raceId ) )
-                        break;
-                    }
-
-                    Heroes * hero = nullptr;
-
-                    // Byte 17 determines whether the hero has a custom portrait, and byte 18 contains the custom portrait ID. If the hero has a custom portrait, then we
-                    // should directly use the hero corresponding to this portrait, if possible.
-                    // MP2 format stores hero IDs start from 0, while fheroes2 engine starts from 1.
-                    if ( pblock[17] && pblock[18] + 1 <= Heroes::JARKONAS ) {
-                        hero = vec_heroes.Get( pblock[18] + 1 );
-                    }
-
-                    if ( !hero || !hero->isAvailableForHire() ) {
-                        hero = GetHeroForHire( raceType );
-                    }
-
-                    if ( hero ) {
-                        hero->LoadFromMP2( objectTileId, PlayerColor::NONE, raceType, true, pblock );
-                    }
-                    else {
-                        DEBUG_LOG( DBG_GAME, DBG_WARN, "MP2 file format: no free heroes are available from race " << Race::String( raceType ) )
-                    }
-                }
-                break;
             case MP2::OBJ_HERO:
-                if ( MP2::MP2_HEROES_STRUCTURE_SIZE != pblock.size() ) {
-                    DEBUG_LOG( DBG_GAME, DBG_WARN,
-                               "read heroes: "
-                                   << "incorrect size block: " << pblock.size() )
+                if ( adaptToTerrain ) {
+                    heroBlocks.emplace_back( objectTileId, std::move( pblock ) );
                 }
                 else {
-                    std::pair<PlayerColor, int> colorRace = Maps::getColorRaceFromHeroSprite( tile.getMainObjectPart().icnIndex );
-                    const Kingdom & kingdom = GetKingdom( colorRace.first );
-
-                    if ( colorRace.second == Race::RAND && colorRace.first != PlayerColor::NONE ) {
-                        colorRace.second = kingdom.GetRace();
-                    }
-
-                    // Check if the kingdom has exceeded the limit on hired heroes
-                    if ( kingdom.AllowRecruitHero( false ) ) {
-                        Heroes * hero = nullptr;
-
-                        // Byte 17 determines whether the hero has a custom portrait, and byte 18 contains the custom portrait ID. If the hero has a custom portrait, then
-                        // we should directly use the hero corresponding to this portrait, if possible.
-                        // MP2 format stores hero IDs start from 0, while fheroes2 engine starts from 1.
-                        if ( pblock[17] && pblock[18] + 1 <= Heroes::JARKONAS ) {
-                            hero = vec_heroes.Get( pblock[18] + 1 );
-                        }
-
-                        if ( !hero || !hero->isAvailableForHire() ) {
-                            hero = GetHeroForHire( colorRace.second );
-                        }
-
-                        if ( hero ) {
-                            hero->LoadFromMP2( objectTileId, colorRace.first, colorRace.second, false, pblock );
-                        }
-                        else {
-                            DEBUG_LOG( DBG_GAME, DBG_WARN, "MP2 file format: no free heroes are available from race " << Race::String( colorRace.second ) )
-                        }
-                    }
-                    else {
-                        DEBUG_LOG( DBG_GAME, DBG_WARN, "load heroes maximum" )
-                    }
+                    _loadMP2Hero( objectTileId, pblock );
                 }
                 break;
             case MP2::OBJ_SIGN:
@@ -687,6 +622,39 @@ bool World::LoadMapMP2( const std::string & filename, const bool isOriginalMp2Fi
         }
     }
 
+    for ( Maps::Tile & tile : vec_tiles ) {
+        Maps::Tile::fixMP2MapTileObjectType( tile );
+
+        // On some hacked MP2 maps boats are placed on land. One example is the map "Roc around the .".
+        if ( tile.getMainObjectType() == MP2::OBJ_BOAT && !tile.isWater() ) {
+            DEBUG_LOG( DBG_GAME, DBG_WARN,
+                       "Invalid MP2 format: boat at tile index " << tile.GetIndex() << " is placed on the land! It is removed from this tile to avoid bugs." )
+
+            // Remove the "hacked" boat from the map.
+            removeMainObjectFromTile( tile );
+
+            // Search for the water around and move the boat there.
+            for ( const int32_t tileIndex : Maps::getAroundIndexes( tile.GetIndex(), 1 ) ) {
+                Maps::Tile & nearbyTile = world.getTile( tileIndex );
+                if ( nearbyTile.isWater() && nearbyTile.getMainObjectType() == MP2::OBJ_NONE ) {
+                    nearbyTile.setBoat( Direction::RIGHT, PlayerColor::NONE );
+
+                    DEBUG_LOG( DBG_GAME, DBG_WARN, "The boat is placed on water on the empty nearby tile with index " << nearbyTile.GetIndex() << "." )
+
+                    break;
+                }
+            }
+        }
+    }
+
+    if ( adaptToTerrain ) {
+        _initializeTravelRules();
+        vec_heroes.Init();
+        for ( const auto & [tileIndex, data] : heroBlocks ) {
+            _loadMP2Hero( tileIndex, data );
+        }
+    }
+
     // For the original French version we update the language-specific characters
     // to match CP1252 only if the French language is selected.
     if ( fheroes2::getCurrentLanguage() == fheroes2::SupportedLanguage::French && fheroes2::getResourceLanguage() == fheroes2::SupportedLanguage::French ) {
@@ -708,10 +676,66 @@ bool World::LoadMapMP2( const std::string & filename, const bool isOriginalMp2Fi
     return true;
 }
 
+void World::_loadMP2Hero( const int32_t tileIndex, const std::vector<uint8_t> & data )
+{
+    const auto & tile = getTile( tileIndex );
+    const bool jailed = tile.getMainObjectType() == MP2::OBJ_JAIL;
+    if ( data.size() != MP2::MP2_HEROES_STRUCTURE_SIZE ) {
+        DEBUG_LOG( DBG_GAME, DBG_WARN, "Invalid MP2 hero block at tile " << tileIndex << ": size " << data.size() )
+        return;
+    }
+
+    PlayerColor color = PlayerColor::NONE;
+    int race = Race::KNGT;
+    if ( jailed ) {
+        // Byte 60 stores the faction of a jailed hero.
+        if ( data[60] < 6 ) {
+            race = Race::IndexToRace( data[60] );
+        }
+        else {
+            DEBUG_LOG( DBG_GAME, DBG_WARN, "Invalid MP2 faction for jailed hero: " << static_cast<int>( data[60] ) )
+        }
+    }
+    else {
+        std::tie( color, race ) = Maps::getColorRaceFromHeroSprite( tile.getMainObjectPart().icnIndex );
+        const Kingdom & kingdom = GetKingdom( color );
+        if ( race == Race::RAND && color != PlayerColor::NONE ) {
+            race = kingdom.GetRace();
+        }
+        if ( !kingdom.AllowRecruitHero( false ) ) {
+            DEBUG_LOG( DBG_GAME, DBG_WARN, "MP2 hero limit reached for " << Color::String( color ) )
+            return;
+        }
+    }
+
+    Heroes * hero = nullptr;
+    // A custom portrait can select a particular hero. MP2 hero IDs are zero-based.
+    if ( data[17] && data[18] + 1 <= Heroes::JARKONAS ) {
+        hero = vec_heroes.Get( data[18] + 1 );
+    }
+    if ( !hero || !hero->isAvailableForHire() ) {
+        hero = GetHeroForHire( race );
+    }
+    if ( hero ) {
+        hero->LoadFromMP2( tileIndex, color, race, jailed, data );
+        if ( !jailed && tile.isWater() ) {
+            hero->SetShipMaster( true );
+        }
+    }
+    else {
+        DEBUG_LOG( DBG_GAME, DBG_WARN, "MP2 file format: no free heroes are available from race " << Race::String( race ) )
+    }
+}
+
 bool World::loadResurrectionMap( const std::string & filename )
 {
     Reset();
-    Defaults();
+    fheroes2ex::ScenarioRules::reset();
+    if ( !loadScenarioRules( filename ) ) {
+        return false;
+    }
+    const bool adaptToTerrain = fheroes2ex::ScenarioRules::get().adaptToTerrain();
+    Defaults( !adaptToTerrain );
 
     Maps::Map_Format::MapFormat map;
     if ( !Maps::Map_Format::loadMap( filename, map ) ) {
@@ -777,11 +801,77 @@ bool World::loadResurrectionMap( const std::string & filename )
             return false;
         }
 
-        const std::vector<int32_t> & spells = Spell::getAllSpellIdsSuitableForSpellBook( spellLevel );
+        const std::vector<int32_t> & spells = Spell::getAllSpellIdsSuitableForSpellBook( spellLevel, {}, true );
 
         return std::all_of( metadata.selectedItems.begin(), metadata.selectedItems.end(),
                             [&spells]( const int32_t spellId ) { return std::find( spells.begin(), spells.end(), spellId ) != spells.end(); } );
     };
+
+    const auto loadTown = [&]( const size_t tileId, const Maps::Map_Format::TileObjectInfo & object ) {
+#if defined( WITH_DEBUG )
+        castleMetadataUIDs.emplace( object.id );
+#endif
+        assert( map.castleMetadata.find( object.id ) != map.castleMetadata.end() );
+        auto & castleInfo = map.castleMetadata[object.id];
+
+        const PlayerColor color = Color::IndexToColor( Maps::getTownColorIndex( map, tileId, object.id ) );
+
+        int race = Race::IndexToRace( static_cast<int>( townObjects[object.index].metadata[0] ) );
+        const bool isRandom = ( race == Race::RAND );
+
+        if ( isRandom ) {
+            assert( townObjects[object.index].objectType == MP2::OBJ_RANDOM_CASTLE || townObjects[object.index].objectType == MP2::OBJ_RANDOM_TOWN );
+
+            if ( ( Color::allPlayerColors() & color ) == 0 ) {
+                // This is a neutral town.
+                race = Race::Rand();
+            }
+            else {
+                const Kingdom & kingdom = GetKingdom( color );
+                assert( kingdom.GetColor() == color );
+
+                race = static_cast<uint8_t>( kingdom.GetRace() );
+            }
+        }
+
+        assert( ( std::find( castleInfo.builtBuildings.begin(), castleInfo.builtBuildings.end(), BUILD_CASTLE ) != castleInfo.builtBuildings.end() )
+                == ( townObjects[object.index].metadata[1] != 0 ) );
+        assert( ( std::find( castleInfo.builtBuildings.begin(), castleInfo.builtBuildings.end(), BUILD_TENT ) != castleInfo.builtBuildings.end() )
+                == ( townObjects[object.index].metadata[1] == 0 ) );
+
+        fheroes2::Point castleCenter;
+        bool isCastle;
+
+        {
+            auto castle = std::make_unique<Castle>( static_cast<int32_t>( tileId ) % width, static_cast<int32_t>( tileId ) / width, race );
+            castle->SetColor( color );
+            castle->loadFromResurrectionMap( castleInfo );
+
+            castleCenter = castle->GetCenter();
+            isCastle = castle->isCastle();
+
+            vec_castles.AddCastle( std::move( castle ) );
+        }
+
+        if ( isRandom ) {
+            Maps::UpdateCastleSprite( castleCenter, race, isCastle, true );
+            Maps::ReplaceRandomCastleObjectId( castleCenter );
+        }
+
+        map_captureobj.Set( static_cast<int32_t>( tileId ), MP2::OBJ_CASTLE, color );
+    };
+
+    if ( adaptToTerrain ) {
+        for ( size_t tileId = 0; tileId < map.tiles.size(); ++tileId ) {
+            for ( const auto & object : map.tiles[tileId].objects ) {
+                if ( object.group == Maps::ObjectGroup::KINGDOM_TOWNS ) {
+                    loadTown( tileId, object );
+                }
+            }
+        }
+        _initializeTravelRules();
+        vec_heroes.Init();
+    }
 
     std::set<size_t> hiredHeroTileId;
 
@@ -790,57 +880,9 @@ bool World::loadResurrectionMap( const std::string & filename )
 
         for ( const auto & object : tile.objects ) {
             if ( object.group == Maps::ObjectGroup::KINGDOM_TOWNS ) {
-#if defined( WITH_DEBUG )
-                castleMetadataUIDs.emplace( object.id );
-#endif
-                assert( map.castleMetadata.find( object.id ) != map.castleMetadata.end() );
-                auto & castleInfo = map.castleMetadata[object.id];
-
-                const PlayerColor color = Color::IndexToColor( Maps::getTownColorIndex( map, tileId, object.id ) );
-
-                int race = Race::IndexToRace( static_cast<int>( townObjects[object.index].metadata[0] ) );
-                const bool isRandom = ( race == Race::RAND );
-
-                if ( isRandom ) {
-                    assert( townObjects[object.index].objectType == MP2::OBJ_RANDOM_CASTLE || townObjects[object.index].objectType == MP2::OBJ_RANDOM_TOWN );
-
-                    if ( ( Color::allPlayerColors() & color ) == 0 ) {
-                        // This is a neutral town.
-                        race = Race::Rand();
-                    }
-                    else {
-                        const Kingdom & kingdom = GetKingdom( color );
-                        assert( kingdom.GetColor() == color );
-
-                        race = static_cast<uint8_t>( kingdom.GetRace() );
-                    }
+                if ( !adaptToTerrain ) {
+                    loadTown( tileId, object );
                 }
-
-                assert( ( std::find( castleInfo.builtBuildings.begin(), castleInfo.builtBuildings.end(), BUILD_CASTLE ) != castleInfo.builtBuildings.end() )
-                        == ( townObjects[object.index].metadata[1] != 0 ) );
-                assert( ( std::find( castleInfo.builtBuildings.begin(), castleInfo.builtBuildings.end(), BUILD_TENT ) != castleInfo.builtBuildings.end() )
-                        == ( townObjects[object.index].metadata[1] == 0 ) );
-
-                fheroes2::Point castleCenter;
-                bool isCastle;
-
-                {
-                    auto castle = std::make_unique<Castle>( static_cast<int32_t>( tileId ) % width, static_cast<int32_t>( tileId ) / width, race );
-                    castle->SetColor( color );
-                    castle->loadFromResurrectionMap( castleInfo );
-
-                    castleCenter = castle->GetCenter();
-                    isCastle = castle->isCastle();
-
-                    vec_castles.AddCastle( std::move( castle ) );
-                }
-
-                if ( isRandom ) {
-                    Maps::UpdateCastleSprite( castleCenter, race, isCastle, true );
-                    Maps::ReplaceRandomCastleObjectId( castleCenter );
-                }
-
-                map_captureobj.Set( static_cast<int32_t>( tileId ), MP2::OBJ_CASTLE, color );
             }
             else if ( object.group == Maps::ObjectGroup::KINGDOM_HEROES ) {
 #if defined( WITH_DEBUG )
@@ -915,7 +957,7 @@ bool World::loadResurrectionMap( const std::string & filename )
 
                     // Verify that the input data is correct.
                     if ( monsterObjects[object.index].objectType == MP2::OBJ_RANDOM_MONSTER ) {
-                        selected.erase( std::remove_if( selected.begin(), selected.end(), []( const int value ) { return !Monster{ value }.isValid(); } ),
+                        selected.erase( std::remove_if( selected.begin(), selected.end(), []( const int value ) { return !Monster{ value }.isRandomPoolEligible(); } ),
                                         selected.end() );
                     }
                     else {
@@ -924,7 +966,7 @@ bool World::loadResurrectionMap( const std::string & filename )
                         selected.erase( std::remove_if( selected.begin(), selected.end(),
                                                         [level]( const int value ) {
                                                             const Monster temp{ value };
-                                                            return !temp.isValid() || temp.GetRandomUnitLevel() != level;
+                                                            return !temp.isRandomPoolEligible() || temp.GetRandomUnitLevel() != level;
                                                         } ),
                                         selected.end() );
                     }
@@ -1019,7 +1061,14 @@ bool World::loadResurrectionMap( const std::string & filename )
                     const auto & metadata = map.selectionObjectMetadata[object.id];
 
                     if ( areSpellsValid( metadata, 5 ) ) {
-                        vec_tiles[static_cast<int32_t>( tileId )].metadata()[0] = Rand::Get( metadata.selectedItems );
+                        auto choices = metadata.selectedItems;
+                        const bool explicitSpell = choices.size() == 1;
+                        if ( !explicitSpell ) {
+                            choices.erase( std::remove_if( choices.begin(), choices.end(), []( const int spell ) {
+                                return !fheroes2ex::ScenarioRules::get().isSpellPyramidAllowed( spell );
+                            } ), choices.end() );
+                        }
+                        Maps::setSpellOnTile( vec_tiles[static_cast<int32_t>( tileId )], choices.empty() ? Spell::NONE : Rand::Get( choices ), explicitSpell );
                     }
 
                     break;
@@ -1098,7 +1147,7 @@ bool World::loadResurrectionMap( const std::string & filename )
                             return false;
                         }
 
-                        const std::vector<int32_t> skills = GameStatic::getSecondarySkillsForWitchsHut();
+                        const std::vector<int32_t> skills = GameStatic::getSecondarySkillsForWitchsHut( true );
 
                         return std::all_of( metadata.selectedItems.begin(), metadata.selectedItems.end(),
                                             [&skills]( const int32_t skillId ) { return std::find( skills.begin(), skills.end(), skillId ) != skills.end(); } );
@@ -1106,7 +1155,12 @@ bool World::loadResurrectionMap( const std::string & filename )
 
                     const auto & metadata = map.selectionObjectMetadata[object.id];
                     if ( areSkillsValid( metadata ) ) {
-                        vec_tiles[static_cast<int32_t>( tileId )].metadata()[0] = Rand::Get( metadata.selectedItems );
+                        auto & target = vec_tiles[static_cast<int32_t>( tileId )];
+                        if ( metadata.selectedItems.size() == 1 ) {
+                            target.metadata()[0] = metadata.selectedItems.front();
+                            target.metadata()[1] = 2;
+                        }
+                        else Maps::setRandomWitchHutSkill( target, metadata.selectedItems );
                     }
 
                     break;
@@ -1186,7 +1240,7 @@ bool World::loadResurrectionMap( const std::string & filename )
                         selected.erase( std::remove_if( selected.begin(), selected.end(),
                                                         [allowedArtifactLevel]( const int value ) {
                                                             const Artifact temp{ value };
-                                                            return !temp.isValid() || ( temp.Level() & allowedArtifactLevel ) == 0;
+                                                            return !temp.isAvailableForRandom() || ( temp.Level() & allowedArtifactLevel ) == 0;
                                                         } ),
                                         selected.end() );
 
@@ -1257,7 +1311,14 @@ bool World::loadResurrectionMap( const std::string & filename )
                     }
 
                     if ( areSpellsValid( metadata, spellLevel ) ) {
-                        vec_tiles[static_cast<int32_t>( tileId )].metadata()[0] = Rand::Get( metadata.selectedItems );
+                        auto choices = metadata.selectedItems;
+                        const bool explicitSpell = choices.size() == 1;
+                        if ( !explicitSpell ) {
+                            choices.erase( std::remove_if( choices.begin(), choices.end(), []( const int spell ) {
+                                return !fheroes2ex::ScenarioRules::get().isSpellAllowed( spell, Spell::Source::AdventureGuild );
+                            } ), choices.end() );
+                        }
+                        Maps::setSpellOnTile( vec_tiles[static_cast<int32_t>( tileId )], choices.empty() ? Spell::NONE : Rand::Get( choices ), explicitSpell );
                     }
 
                     break;
@@ -1410,33 +1471,9 @@ bool World::loadResurrectionMap( const std::string & filename )
 bool World::ProcessNewMP2Map( const std::string & filename, const bool checkPoLObjects )
 {
     for ( Maps::Tile & tile : vec_tiles ) {
-        Maps::Tile::fixMP2MapTileObjectType( tile );
-
         if ( !updateTileMetadata( tile, tile.getMainObjectType(), checkPoLObjects ) ) {
             ERROR_LOG( "Failed to load The Price of Loyalty map '" << filename << "' which is not supported by this version of the game." )
-            // You are trying to load a PoL map named as a MP2 file.
             return false;
-        }
-
-        // On some hacked MP2 maps boats are placed on land. One example is the map "Roc around the .".
-        if ( tile.getMainObjectType() == MP2::OBJ_BOAT && !tile.isWater() ) {
-            DEBUG_LOG( DBG_GAME, DBG_WARN,
-                       "Invalid MP2 format: boat at tile index " << tile.GetIndex() << " is placed on the land! It is removed from this tile to avoid bugs." )
-
-            // Remove the "hacked" boat from the map.
-            removeMainObjectFromTile( tile );
-
-            // Search for the water around and move the boat there.
-            for ( const int32_t tileIndex : Maps::getAroundIndexes( tile.GetIndex(), 1 ) ) {
-                Maps::Tile & nearbyTile = world.getTile( tileIndex );
-                if ( nearbyTile.isWater() && nearbyTile.getMainObjectType() == MP2::OBJ_NONE ) {
-                    nearbyTile.setBoat( Direction::RIGHT, PlayerColor::NONE );
-
-                    DEBUG_LOG( DBG_GAME, DBG_WARN, "The boat is placed on water on the empty nearby tile with index " << nearbyTile.GetIndex() << "." )
-
-                    break;
-                }
-            }
         }
     }
 

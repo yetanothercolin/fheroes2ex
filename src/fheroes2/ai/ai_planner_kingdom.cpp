@@ -505,6 +505,9 @@ bool AI::Planner::updateIndividualPriorityForCastle( const Castle & castle, cons
     const uint32_t threatDistanceLimit = 3000;
 
     const int32_t castleIndex = castle.GetIndex();
+    if ( const auto previous = _imminentCastleThreats.find( castleIndex ); previous != _imminentCastleThreats.end() ) {
+        previous->second.erase( enemyArmy.index );
+    }
 
     // Skip precise distance check if army is too far to be a threat
     if ( Maps::GetApproximateDistance( enemyArmy.index, castleIndex ) * Maps::Ground::fastestMovePenalty > threatDistanceLimit ) {
@@ -523,6 +526,9 @@ bool AI::Planner::updateIndividualPriorityForCastle( const Castle & castle, cons
     }
 
     uint32_t daysToReach = ( dist + enemyArmy.movePoints - 1 ) / enemyArmy.movePoints;
+    if ( enemyArmy.hero && daysToReach == 1 ) {
+        _imminentCastleThreats[castleIndex].insert( enemyArmy.index );
+    }
     if ( daysToReach > 3 ) {
         // It is too far away. Ignore it.
         return false;
@@ -600,6 +606,17 @@ void AI::Planner::removePriorityAttackTarget( const int32_t tileIndex )
     _priorityTargets.erase( tileIndex );
 }
 
+double AI::Planner::knownEnemyHeroStrength( const Heroes & observer ) const
+{
+    if ( !_armyKnowledgeColor || *_armyKnowledgeColor != observer.GetColor() ) return 0;
+    double strongest = 0;
+    for ( const auto & [index, army] : _enemyArmies ) {
+        (void)index;
+        if ( army.hero && !army.hero->isFriends( observer.GetColor() ) ) strongest = std::max( strongest, army.strength );
+    }
+    return strongest;
+}
+
 void AI::Planner::updatePriorityAttackTarget( const Kingdom & kingdom, const Maps::Tile & tile )
 {
     const int32_t tileIndex = tile.GetIndex();
@@ -652,6 +669,8 @@ fheroes2::GameMode AI::Planner::KingdomTurn( Kingdom & kingdom )
     _mapActionObjects.clear();
     _priorityTargets.clear();
     _enemyArmies.clear();
+    _armyKnowledgeColor = kingdom.GetColor();
+    _imminentCastleThreats.clear();
 
     // Clear the tile army strength cache because the strength of the respective armies might have changed since last time
     _tileArmyStrengthValues.clear();
@@ -686,7 +705,6 @@ fheroes2::GameMode AI::Planner::KingdomTurn( Kingdom & kingdom )
         assert( hero != nullptr );
 
         hero->ResetModes( Heroes::SLEEPER );
-        hero->setDimensionDoorUsage( 0 );
 
         if ( !hero->Modes( Heroes::PATROL ) ) {
             ++availableHeroCount;

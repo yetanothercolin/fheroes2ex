@@ -68,7 +68,22 @@ namespace fheroes2
         AREA_SHOT,
         MORAL_DECREMENT,
         ENEMY_HALVING,
-        SOUL_EATER
+        SOUL_EATER,
+        DOUBLE_DAMAGE_TO_DRAGONS,
+        WASTING,
+        PATHFINDING_BONUS,
+        SCOUTING_BONUS,
+        EVIL_EYE,
+        RETURNING,
+        MINIMUM_MORALE,
+        MINIMUM_LUCK,
+        FREEZE,
+        FREEZE_IMMUNITY,
+        CONSTRUCT,
+        UNSTOPPABLE,
+        DOOM_ON_HIT,
+        MAGIC_ARROWS,
+        DODGE
     };
 
     enum class MonsterWeaknessType : int
@@ -118,6 +133,7 @@ namespace fheroes2
         uint32_t percentage;
 
         uint32_t value;
+        uint32_t secondaryValue{ 0 };
     };
 
     struct MonsterWeakness
@@ -158,6 +174,7 @@ namespace fheroes2
         uint32_t percentage;
 
         uint32_t value;
+        uint32_t secondaryValue{ 0 };
     };
 
     struct MonsterBattleStats
@@ -186,6 +203,7 @@ namespace fheroes2
         uint32_t level;
 
         Cost cost;
+        bool aiDefenseOnlyRecruitment{ false };
     };
 
     struct MonsterSound
@@ -225,15 +243,20 @@ namespace fheroes2
     };
 
     const MonsterData & getMonsterData( const int monsterId );
+    const MonsterData & getOriginalMonsterData( const int monsterId );
+    // Rebuild active stats and derived AI strength when scenario rules change.
+    void refreshMonsterData();
 
     std::string getMonsterAbilityDescription( const MonsterAbility & ability, const bool ignoreBasicAbilities );
     std::string getMonsterWeaknessDescription( const MonsterWeakness & weakness, const bool ignoreBasicWeaknesses );
 
     std::string getMonsterDescription( const int monsterId ); // To be utilized in future.
 
-    std::vector<std::string> getMonsterPropertiesDescription( const int monsterId );
+    std::vector<std::string> getMonsterPropertiesDescription( const int monsterId, const bool strippedProtections = false );
 
-    uint32_t getSpellResistance( const int monsterId, const int spellId );
+    // Disjunction removes general magic resistance; creature categories and specific immunities remain.
+    uint32_t getSpellResistance( const int monsterId, const int spellId, const bool bypassMagicResistance = false,
+                                 const bool treatedAsUndead = false, const bool strippedProtections = false );
 
     bool isAbilityPresent( const std::vector<MonsterAbility> & abilities, const MonsterAbilityType abilityType );
     bool isWeaknessPresent( const std::vector<MonsterWeakness> & weaknesses, const MonsterWeaknessType weaknessType );

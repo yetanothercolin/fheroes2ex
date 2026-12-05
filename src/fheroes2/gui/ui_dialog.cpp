@@ -82,6 +82,9 @@ namespace
         if ( buttonTypes & Dialog::OK ) {
             COUT( "Press " << Game::getHotKeyNameByEventId( Game::HotKeyEvent::DEFAULT_OKAY ) << " to choose OK." )
         }
+        if ( buttonTypes & Dialog::TRADE ) {
+            COUT( "Press " << Game::getHotKeyNameByEventId( Game::HotKeyEvent::DEFAULT_OKAY ) << " to choose TRADE." )
+        }
         if ( buttonTypes & Dialog::CANCEL ) {
             COUT( "Press " << Game::getHotKeyNameByEventId( Game::HotKeyEvent::DEFAULT_CANCEL ) << " to choose CANCEL." )
         }

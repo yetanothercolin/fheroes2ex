@@ -24,6 +24,7 @@
 #include "battle_only.h"
 
 #include <cassert>
+#include <algorithm>
 #include <cstddef>
 #include <initializer_list>
 #include <string>
@@ -38,7 +39,11 @@
 #include "cursor.h"
 #include "dialog.h"
 #include "dialog_selectitems.h"
+#include "dialog_ruleset.h"
+#include "ruleset_catalog.h"
+#include "scenario_rules.h"
 #include "game_assets.h"
+#include "game_static.h"
 #include "game_hotkeys.h"
 #include "heroes.h"
 #include "heroes_base.h"
@@ -119,6 +124,24 @@ namespace
         tempImage.fill( 0 );
 
         fheroes2::addGradientShadow( tempImage, output, { titleTextRoi.x + offset.x, titleTextRoi.y + offset.y }, shadowOffset );
+    }
+
+    bool hasUneditedClassDefaults( const Heroes & hero )
+    {
+        if ( hero.GetColor() != PlayerColor::NONE || hero.GetLevel() != 1 ) return false;
+        const auto * profile = hero.getHeroClass();
+        const auto * properties = profile ? &profile->properties : GameStatic::GetFactionProperties( hero.GetRace() );
+        if ( !properties ) return false;
+        const auto & initial = properties->heroInitialPrimarySkills;
+        if ( hero.GetAttack() != initial.attack || hero.GetDefense() != initial.defense || hero.GetPower() != initial.power || hero.GetKnowledge() != initial.knowledge ) return false;
+        auto skills = properties->heroInitialSecondarySkills;
+        for ( int id = 1; id <= Skill::numOfSecondarySkills; ++id ) {
+            if ( hero.GetLevelSkill( id ) != fheroes2ex::secondaryClassValue( skills, id ) ) return false;
+        }
+        const int spell = properties->initialSpell;
+        if ( hero.HaveSpellBook() != ( spell != Spell::NONE ) || hero.GetBagArtifacts().CountArtifacts() != ( spell == Spell::NONE ? 0U : 1U ) ) return false;
+        const auto & book = hero.getMagicBookSpells();
+        return spell == Spell::NONE ? book.empty() : book.size() == 1 && book.isPresentSpell( spell );
     }
 
     int32_t getMaxDefendingHeroAreaWidth()
@@ -260,6 +283,53 @@ Battle::Only::Only()
     armyInfo[1].player.SetColor( playerColor[1] );
 }
 
+bool Battle::Only::prepareRules( std::string & error )
+{
+    const auto catalog = fheroes2ex::discoverRulesets();
+    const std::string & defaultId = Settings::Get().getDefaultRuleset();
+    const bool available = std::any_of( catalog.begin(), catalog.end(), [&]( const auto & choice ) { return choice.id == _rulesetId; } );
+    if ( _rulesetId.empty() || defaultId != _lastDefaultRuleset || !available ) {
+        _rulesetId = fheroes2ex::prescribedRuleset( {}, defaultId, catalog );
+    }
+    _lastDefaultRuleset = defaultId;
+    if ( fheroes2ex::loadRuleset( _rulesetId, error ) ) {
+        // The battle world created its heroes before loading the rules. Regenerate affected
+        // default armies now; setup restores any backed-up, player-configured armies afterward.
+        for ( int id = Heroes::UNKNOWN + 1; id < Heroes::DEBUG_HERO; ++id ) {
+            Heroes * hero = world.GetHeroes( id );
+            if ( !hero || !hero->isValid() || hero->GetColor() != PlayerColor::NONE ) {
+                continue;
+            }
+            if ( !fheroes2ex::ScenarioRules::get().heroClasses().empty() ) hero->resetClassDefaults();
+            const auto * first = fheroes2ex::ScenarioRules::get().unitOverride( Monster( hero->GetRace(), DWELLING_MONSTER1 ).GetID() );
+            const auto * second = fheroes2ex::ScenarioRules::get().unitOverride( Monster( hero->GetRace(), DWELLING_MONSTER2 ).GetID() );
+            if ( ( first && first->startingArmy ) || ( second && second->startingArmy ) ) {
+                hero->GetArmy().Reset( true );
+            }
+        }
+        return true;
+    }
+    _rulesetId = "original";
+    fheroes2ex::ScenarioRules::reset();
+    return false;
+}
+
+bool Battle::Only::setRuleset( const std::string & id, std::string & error )
+{
+    // Rebase untouched defaults while preserving player-configured stats, skills, artifacts and armies.
+    std::vector<Heroes *> defaults;
+    for ( int heroId = Heroes::UNKNOWN + 1; heroId < Heroes::DEBUG_HERO; ++heroId ) {
+        auto * hero = world.GetHeroes( heroId );
+        if ( hero && hero->isValid() && hasUneditedClassDefaults( *hero ) ) defaults.push_back( hero );
+    }
+    if ( !fheroes2ex::loadRuleset( id, error ) ) {
+        return false;
+    }
+    for ( auto * hero : defaults ) hero->resetClassDefaults();
+    _rulesetId = id;
+    return true;
+}
+
 bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
 {
     resetBattleSetup = false;
@@ -315,6 +385,11 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
 
     const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();
     prepareBackround( display, windowOffset, isEvilInterface );
+
+    const auto rulesets = fheroes2ex::discoverRulesets();
+    const fheroes2::Rect rulesetRoi( windowOffset.x + 65, windowOffset.y + 2, 190, 22 );
+    fheroes2::Text( _( "Ruleset:" ), fheroes2::FontType::smallWhite() ).draw( windowOffset.x + 10, windowOffset.y + 8, display );
+    fheroes2ex::drawRulesetSelect( rulesetRoi, rulesets, _rulesetId );
 
     fheroes2::ImageRestorer primaryTextRoiRestorer( display, windowOffset.x + primarySkillTextRoi.x, windowOffset.y + primarySkillTextRoi.y, primarySkillTextRoi.width,
                                                     primarySkillTextRoi.height );
@@ -407,6 +482,30 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
             buttonReset.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonReset.area() ) );
         }
 
+        if ( le.MouseClickLeft( rulesetRoi ) ) {
+            const auto selected = fheroes2ex::selectRuleset( rulesetRoi, rulesets, _rulesetId );
+            if ( selected ) {
+                std::string error;
+                if ( setRuleset( *selected, error ) ) {
+                    fheroes2ex::drawRulesetSelect( rulesetRoi, rulesets, _rulesetId );
+                    for ( auto & info : armyInfo ) {
+                        if ( info.hero ) {
+                            info.hero->GetSecondarySkills().FillMax( Skill::Secondary() );
+                            updateHero( info, windowOffset );
+                        }
+                        info.ui.redraw( display );
+                    }
+                    primaryTextRoiRestorer.restore();
+                    redrawOpponentsStats( windowOffset );
+                    display.render();
+                }
+                else {
+                    fheroes2::showStandardTextMessage( _( "Cannot load ruleset" ), error, Dialog::OK );
+                }
+            }
+            continue;
+        }
+
         if ( buttonStart.isEnabled() && ( le.MouseClickLeft( buttonStart.area() ) || Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) ) {
             result = true;
 
@@ -423,7 +522,10 @@ bool Battle::Only::setup( const bool allowBackup, bool & resetBattleSetup )
             break;
         }
 
-        if ( le.isMouseRightButtonPressedInArea( buttonStart.area() ) ) {
+        if ( le.isMouseRightButtonPressedInArea( rulesetRoi ) ) {
+            fheroes2::showStandardTextMessage( _( "Ruleset" ), _( "Choose the creature stats, abilities and spell rules for this battle. Reset restores your default ruleset." ), 0 );
+        }
+        else if ( le.isMouseRightButtonPressedInArea( buttonStart.area() ) ) {
             fheroes2::showStandardTextMessage( _( "Start" ), _( "Start the battle." ), 0 );
         }
         else if ( le.isMouseRightButtonPressedInArea( buttonExit.area() ) ) {
@@ -635,7 +737,7 @@ void Battle::Only::redrawOpponents( const fheroes2::Point & offset ) const
 
     if ( armyInfo[0].hero ) {
         StringReplace( message, "%{name1}", armyInfo[0].hero->GetName() );
-        StringReplace( message, "%{race1}", std::string_view( Race::String( armyInfo[0].hero->GetRace() ) ) );
+        StringReplace( message, "%{race1}", std::string_view( armyInfo[0].hero->getClassName() ) );
     }
     else {
         StringReplace( message, "%{race1}", "" );
@@ -643,7 +745,7 @@ void Battle::Only::redrawOpponents( const fheroes2::Point & offset ) const
     }
     if ( armyInfo[1].hero ) {
         StringReplace( message, "%{name2}", armyInfo[1].hero->GetName() );
-        StringReplace( message, "%{race2}", std::string_view( Race::String( armyInfo[1].hero->GetRace() ) ) );
+        StringReplace( message, "%{race2}", std::string_view( armyInfo[1].hero->getClassName() ) );
     }
     else {
         StringReplace( message, "%{race2}", "" );
@@ -722,6 +824,7 @@ void Battle::Only::StartBattle()
 
 void Battle::Only::reset()
 {
+    _rulesetId.clear();
     armyInfo[0].reset();
     armyInfo[1].reset();
 

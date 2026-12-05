@@ -26,14 +26,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "army_troop.h"
 #include "bin_info.h"
+#include "building_trade.h"
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
+#include "dialog_building_trade.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
 #include "icn.h"
@@ -250,8 +253,10 @@ namespace
     }
 }
 
-Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available, const bool allowDowngradedMonster, const int32_t windowOffsetY )
+Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available, const bool allowDowngradedMonster, const int32_t windowOffsetY,
+                             std::optional<fheroes2::BuildingTrade> * trade )
 {
+    if ( trade != nullptr ) trade->reset();
     const bool isEvilInterface = Settings::Get().isEvilInterfaceEnabled();
 
     fheroes2::Display & display = fheroes2::Display::instance();
@@ -300,7 +305,8 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
     drawCostPerTroopFrame( display, dst_pt );
 
     // Prepare buttons.
-    const int32_t backgroundMargin = 18;
+    const bool canTrade = trade != nullptr && available > 0 && fheroes2::getMarketplaceCount( kingdom ) > 0;
+    const int32_t backgroundMargin = canTrade ? 8 : 18;
     dst_pt.x = dialogOffset.x + backgroundMargin;
     dst_pt.y = dialogOffset.y + 233;
 
@@ -313,6 +319,21 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
     dst_pt.x = dialogOffset.x + windowSize.width - backgroundMargin - buttonCancelWidth;
     fheroes2::Button buttonCancel( dst_pt.x, dst_pt.y, buttonId, 0, 1 );
     drawButtonShadow( display, buttonId, 0, dst_pt );
+
+    fheroes2::ButtonSprite buttonTrade;
+    if ( canTrade ) {
+        fheroes2::Sprite released, pressed;
+        fheroes2::getTextAdaptedSprite( released, pressed, _( "TRADE" ), isEvilInterface ? ICN::EMPTY_EVIL_BUTTON : ICN::EMPTY_GOOD_BUTTON,
+                                      isEvilInterface ? ICN::STONEBAK_EVIL : ICN::STONEBAK );
+        const int32_t gapLeft = buttonOk.area().x + buttonOk.area().width;
+        const int32_t gapWidth = buttonCancel.area().x - gapLeft;
+        if ( released.width() > gapWidth - 4 ) {
+            fheroes2::makeButtonSprites( released, pressed, _( "TRADE" ), { gapWidth - 14, buttonOk.area().height }, isEvilInterface,
+                                        isEvilInterface ? ICN::STONEBAK_EVIL : ICN::STONEBAK );
+        }
+        buttonTrade.setSprite( released, pressed );
+        buttonTrade.setPosition( gapLeft + ( gapWidth - released.width() ) / 2, dialogOffset.y + 233 );
+    }
 
     buttonId = isEvilInterface ? ICN::BUTTON_SMALL_MAX_EVIL : ICN::BUTTON_SMALL_MAX_GOOD;
     const int32_t buttonMaxWidth = Assets::getImage( buttonId, 0 ).width();
@@ -396,6 +417,7 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
 
     buttonOk.draw();
     buttonCancel.draw();
+    if ( canTrade ) buttonTrade.draw();
 
     if ( buttonMax.isEnabled() ) {
         buttonMax.draw();
@@ -460,6 +482,7 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
         }
 
         buttonCancel.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonCancel.area() ) );
+        if ( canTrade ) buttonTrade.drawOnState( le.isMouseLeftButtonPressedInArea( buttonTrade.area() ) );
 
         if ( le.isMouseLeftButtonPressedAndHeldInArea( buttonUp.area() ) ) {
             buttonUp.drawOnPress();
@@ -602,6 +625,11 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
 
             redraw = true;
         }
+        else if ( Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_MAX_MIN ) ) {
+            resetResult( result == max ? std::min( 1U, max ) : max );
+            updateCurrentInfo();
+            redraw = true;
+        }
         else if ( buttonMax.isEnabled() && le.MouseClickLeft( buttonMax.area() ) && result != max ) {
             resetResult( max );
             updateCurrentInfo();
@@ -612,6 +640,16 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
             resetResult( 1 );
             updateCurrentInfo();
 
+            redraw = true;
+        }
+        else if ( canTrade && le.MouseClickLeft( buttonTrade.area() ) ) {
+            uint32_t count = std::max( 1U, result );
+            fheroes2::BuildingTrade quote( kingdom.GetFunds(), paymentMonster * count, fheroes2::getMarketplaceCount( kingdom ) );
+            if ( fheroes2::showRecruitmentTrade( quote, monster, count, available ) ) {
+                *trade = std::move( quote );
+                result = count;
+                break;
+            }
             redraw = true;
         }
         else if ( buttonOk.isEnabled() && ( le.MouseClickLeft( buttonOk.area() ) || Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) ) {
@@ -626,6 +664,9 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
         }
         else if ( le.isMouseRightButtonPressedInArea( buttonCancel.area() ) ) {
             fheroes2::showStandardTextMessage( _( "Cancel" ), _( "Exit this menu without doing anything." ), 0 );
+        }
+        else if ( canTrade && le.isMouseRightButtonPressedInArea( buttonTrade.area() ) ) {
+            fheroes2::showStandardTextMessage( _( "Trade" ), _( "Exchange resources to recruit troops. Adjust the troop count before confirming." ), 0 );
         }
         else if ( buttonMax.isEnabled() && le.isMouseRightButtonPressedInArea( buttonMax.area() ) ) {
             fheroes2::showStandardTextMessage( _( "MAX" ), _( "Select maximum monsters to be recruited." ), 0 );
@@ -647,6 +688,7 @@ Troop Dialog::RecruitMonster( const Monster & monster0, const uint32_t available
             }
 
             buttonCancel.draw();
+            if ( canTrade ) buttonTrade.draw();
 
             if ( buttonMax.isEnabled() || max == 0 ) {
                 buttonMax.draw();

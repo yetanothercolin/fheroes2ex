@@ -115,6 +115,7 @@ int M82::FromSpell( const int spellID )
     case Spell::TELEPORT:
         return TELEIN;
     case Spell::CURE:
+    case Spell::REGENERATION:
         return CURE;
     case Spell::MASSCURE:
         return MASSCURE;
@@ -129,6 +130,7 @@ int M82::FromSpell( const int spellID )
     case Spell::SLOW:
         return SLOW;
     case Spell::MASSSLOW:
+    case Spell::DOOM:
         return MASSSLOW;
     case Spell::BLIND:
         return BLIND;
@@ -137,9 +139,19 @@ int M82::FromSpell( const int spellID )
     case Spell::MASSBLESS:
         return MASSBLES;
     case Spell::STONESKIN:
+    case Spell::MASSSTONESKIN:
         return STONSKIN;
     case Spell::STEELSKIN:
         return STELSKIN;
+    case Spell::RESISTFIRE:
+    case Spell::RESISTWATER:
+    case Spell::RESISTAIR:
+    case Spell::RESISTEARTH:
+    case Spell::MASSRESISTFIRE:
+    case Spell::MASSRESISTWATER:
+    case Spell::MASSRESISTAIR:
+    case Spell::MASSRESISTEARTH:
+        return SHIELD;
     case Spell::CURSE:
         return CURSE;
     case Spell::MASSCURSE:
@@ -158,6 +170,7 @@ int M82::FromSpell( const int spellID )
     case Spell::ELEMENTALSTORM:
         return STORM;
     case Spell::METEORSHOWER:
+    case Spell::IMPLOSION:
         return METEOR;
     case Spell::PARALYZE:
         return PARALIZE;
@@ -167,6 +180,7 @@ int M82::FromSpell( const int spellID )
         return COLDRAY;
     case Spell::COLDRING:
         return COLDRING;
+    case Spell::DISJUNCTION:
     case Spell::DISRUPTINGRAY:
         return DISRUPTR;
     case Spell::DEATHRIPPLE:
@@ -175,6 +189,7 @@ int M82::FromSpell( const int spellID )
     case Spell::DRAGONSLAYER:
         return DRGNSLAY;
     case Spell::BLOODLUST:
+    case Spell::MASSBLOODLUST:
         return BLOODLUS;
     case Spell::ANIMATEDEAD:
         return RESURECT;
@@ -188,6 +203,9 @@ int M82::FromSpell( const int spellID )
     case Spell::SUMMONAELEMENT:
     case Spell::SUMMONFELEMENT:
     case Spell::SUMMONWELEMENT:
+    case Spell::SUMMONGENIES:
+    case Spell::SUMMONGENIE:
+    case Spell::BANISH:
         return SUMNELM;
     case Spell::EARTHQUAKE:
         return ERTHQUAK;

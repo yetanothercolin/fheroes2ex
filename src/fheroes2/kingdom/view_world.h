@@ -32,6 +32,12 @@ enum class PlayerColor : uint8_t;
 namespace Interface
 {
     class BaseInterface;
+    class GameArea;
+}
+
+namespace fheroes2
+{
+    class Image;
 }
 
 enum class ViewWorldMode : int32_t
@@ -45,12 +51,16 @@ enum class ViewWorldMode : int32_t
     ViewTowns = 5,
 
     ViewAll = 6,
+    Scry = 7, // Reveal object locations without revealing unexplored terrain, resource types, or owners.
 };
 
 class ViewWorld
 {
 public:
     static void ViewWorldWindow( const PlayerColor color, const ViewWorldMode mode, Interface::BaseInterface & interface );
+
+    static std::vector<fheroes2::Image> renderMapImages( PlayerColor color, ViewWorldMode mode, Interface::GameArea & gameArea, size_t zoomLevels,
+                                                       bool renderObjectIcons = true );
 
     class ZoomROIs
     {

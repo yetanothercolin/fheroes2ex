@@ -62,6 +62,7 @@
 #include "monster_info.h"
 #include "resource.h"
 #include "settings.h"
+#include "scenario_rules.h"
 #include "skill.h"
 #include "speed.h"
 #include "spell.h"
@@ -421,11 +422,10 @@ namespace
 
                 stepPos.Set( stepIdx, currentUnit.isWide(), stepPos.isReflect() );
 
-                assert( arena.isPositionReachable( currentUnit, stepPos, true ) );
-
-#ifdef NDEBUG
-                (void)arena;
-#endif
+                // Paths can cross suspended stacks, but the AI must only consider legal stopping positions.
+                if ( !arena.isPositionReachable( currentUnit, stepPos, true ) ) {
+                    continue;
+                }
 
                 pathStepsThreatLevels.emplace_back( stepPos, 0.0 );
             }
@@ -506,6 +506,168 @@ namespace
         return result;
     }
 
+    // A permanent recovery still has value later, but an available attack should beat recovery that cannot help soon.
+    double restorationContribution( Battle::Arena & arena, const Battle::Unit & ally )
+    {
+        constexpr uint32_t unreachable = std::numeric_limits<uint32_t>::max();
+        // Corpses retain their ranged identity, but isHandFighting() requires a living unit.
+        // Inspect the revived position directly so dead shooters are safe to evaluate, including blocked corpses.
+        bool canShoot = ally.isArchers();
+        if ( canShoot ) {
+            for ( const auto index : Battle::Board::GetAroundIndexes( ally.GetPosition() ) ) {
+                const auto * neighbor = arena.GetTroopBoard( index );
+                if ( neighbor && neighbor->isValid() && !neighbor->isSuspended() && neighbor->GetCurrentColor() != ally.GetCurrentColor() ) { canShoot = false; break; }
+            }
+        }
+        uint32_t delay = canShoot ? 0 : unreachable;
+        const uint32_t speed = std::max( 1U, ally.GetSpeed( true, true ) );
+        bool underImmediateThreat = false;
+        for ( const auto * enemy : arena.getEnemyForce( ally.GetCurrentColor() ) ) {
+            if ( !enemy->isValid() || enemy->GetCurrentColor() == ally.GetCurrentColor() ) continue;
+            // Reinforcing a front line before an incoming melee attack can matter even if the ally has already acted.
+            if ( !enemy->Modes( Battle::TR_MOVED ) && ( !enemy->isArchers() || enemy->isHandFighting() )
+                 && isUnitAbleToApproachPosition( enemy, ally.GetPosition() ) ) underImmediateThreat = true;
+            if ( delay == 0 ) continue;
+            const auto nearest = findNearestCellNextToUnit( arena, ally, *enemy );
+            if ( nearest.idx >= 0 ) delay = std::min( delay, nearest.dist == 0 ? 0U : ( nearest.dist - 1 ) / speed );
+        }
+        if ( underImmediateThreat ) return 1.0;
+        if ( delay == unreachable ) return 0.25;
+        if ( ally.Modes( Battle::TR_MOVED ) ) ++delay;
+        if ( ally.isImmovable() ) {
+            const uint32_t duration = std::max( { ally.GetAffectedDuration( Battle::SP_BLIND ), ally.GetAffectedDuration( Battle::SP_PARALYZE ),
+                                                 ally.GetAffectedDuration( Battle::SP_STONE ), 1U } );
+            delay += duration;
+        }
+        return 0.25 + 0.75 / ( 1.0 + delay );
+    }
+
+    double healthStrengthValue( const Battle::Unit & unit, const double hitPoints )
+    {
+        return hitPoints * unit.GetMonsterStrength() / unit.Monster::GetHitPoints();
+    }
+
+    bool canAttackTarget( const Battle::Unit & unit, const Battle::Unit & enemy, const uint32_t speed = 0 )
+    {
+        if ( !unit.isValid() || unit.isImmovable() || !enemy.isValid() || enemy.isSuspended() || unit.GetCurrentColor() == enemy.GetCurrentColor() ) return false;
+        if ( unit.isArchers() ) return !unit.isHandFighting() || ( !unit.hasMagicArrows() && Battle::Board::GetDistance( unit.GetPosition(), enemy.GetPosition() ) == 1 );
+        if ( !speed ) return isUnitAbleToApproachPosition( &unit, enemy.GetPosition() );
+        for ( const auto index : Battle::Board::GetAroundIndexes( enemy.GetPosition() ) )
+            if ( Battle::Position::GetReachable( unit, index, speed ).isValidForUnit( unit ) ) return true;
+        return false;
+    }
+
+    bool canPrepareRangedBless( Battle::Arena & arena, const Battle::Unit & caster, const Battle::Unit & recipient )
+    {
+        if ( !caster.isArchers() || caster.isHandFighting() || !recipient.isArchers() || recipient.isHandFighting()
+             || recipient.isImmovable() || recipient.Modes( Battle::TR_MOVED ) ) return false;
+        for ( const auto * enemy : arena.getEnemyForce( caster.GetCurrentColor() ) ) {
+            if ( !enemy->isValid() || enemy->GetCurrentColor() == caster.GetCurrentColor() ) continue;
+            // Preserve the normal attack/retreat decision when either shooter faces imminent melee or a lethal incoming hit.
+            for ( const auto * shooter : { &caster, &recipient } ) {
+                if ( ( !enemy->isArchers() || enemy->isHandFighting() ) && isUnitAbleToApproachPosition( enemy, shooter->GetPosition() ) ) return false;
+                if ( canAttackTarget( *enemy, *shooter ) && enemy->getPotentialDamage( *shooter ) >= shooter->GetHitPoints() ) return false;
+            }
+        }
+        return true;
+    }
+
+    bool readyForCombat( Battle::Arena & arena, const Battle::Unit & unit )
+    {
+        for ( const auto * enemy : arena.getEnemyForce( unit.GetCurrentColor() ) )
+            if ( canAttackTarget( unit, *enemy ) ) return true;
+        return false;
+    }
+
+    double attackMultiplier( const int attack, const int defense )
+    {
+        const int difference = attack - defense;
+        return 1.0 + ( difference > 0 ? 0.1 * std::min( difference, 20 ) : 0.05 * std::max( difference, -16 ) );
+    }
+
+    int harmfulSpellLevel( const Battle::Unit & unit )
+    {
+        int level = 0;
+        for ( const auto & effect : unit.getCurrentSpellEffects() )
+            if ( ( effect.isApplyToEnemies() && effect != Spell::DOOM ) || effect == Spell::PETRIFY ) level = std::max( level, effect.Level() );
+        return level;
+    }
+
+    bool criticallyWounded( Battle::Arena & arena, const Battle::Unit & unit )
+    {
+        if ( uint64_t{ unit.GetHitPoints() } * 4 <= uint64_t{ unit.GetCount() } * unit.Monster::GetHitPoints() ) return true;
+        for ( const auto * enemy : arena.getEnemyForce( unit.GetCurrentColor() ) )
+            if ( canAttackTarget( *enemy, unit ) && enemy->getPotentialDamage( unit ) >= unit.GetHitPoints() ) return true;
+        return false;
+    }
+
+    bool battleLikelyToContinue( Battle::Arena & arena, const PlayerColor color )
+    {
+        double enemyValue = 0.0, availableAttackValue = 0.0;
+        for ( const auto * enemy : arena.getEnemyForce( color ) )
+            if ( enemy->isValid() ) enemyValue += healthStrengthValue( *enemy, enemy->GetHitPoints() );
+        for ( const auto * ally : arena.getForce( color ) ) {
+            if ( !ally->isValid() || ally->Modes( Battle::TR_MOVED ) ) continue;
+            double bestAttack = 0.0;
+            for ( const auto * enemy : arena.getEnemyForce( color ) )
+                if ( canAttackTarget( *ally, *enemy ) ) bestAttack = std::max( bestAttack, healthStrengthValue( *enemy, std::min( enemy->GetHitPoints(), ally->getPotentialDamage( *enemy ) ) ) );
+            availableAttackValue += bestAttack;
+        }
+        return enemyValue > availableAttackValue * 1.25;
+    }
+
+    double combatBuffValue( Battle::Arena & arena, const Battle::Unit & unit, const Spell & spell, const uint32_t duration )
+    {
+        const double rounds = std::min( duration, 3U );
+        double value = 0.0;
+        for ( const auto * enemy : arena.getEnemyForce( unit.GetCurrentColor() ) ) {
+            if ( !enemy->isValid() || enemy->GetCurrentColor() == unit.GetCurrentColor() ) continue;
+            if ( spell == Spell::BLOODLUST || spell == Spell::DRAGONSLAYER || spell == Spell::BLESS ) {
+                if ( !canAttackTarget( unit, *enemy ) ) continue;
+                const double before = unit.getPotentialDamage( *enemy );
+                double after = before;
+                if ( spell == Spell::BLESS ) after = unit.CalculateMaxDamage( *enemy );
+                else {
+                    if ( spell == Spell::DRAGONSLAYER && !enemy->isDragons() ) continue;
+                    int attack = unit.GetAttack();
+                    if ( enemy->isDragons() && unit.Modes( Battle::SP_DRAGONSLAYER ) ) attack += Spell( Spell::DRAGONSLAYER ).ExtraValue();
+                    after *= attackMultiplier( attack + spell.ExtraValue(), enemy->GetDefense() ) / attackMultiplier( attack, enemy->GetDefense() );
+                }
+                const double gain = std::min<double>( enemy->GetHitPoints(), after ) - std::min<double>( enemy->GetHitPoints(), before );
+                value = std::max( value, healthStrengthValue( *enemy, std::max( 0.0, gain ) ) * rounds );
+            }
+            else if ( spell == Spell::STONESKIN || spell == Spell::STEELSKIN || spell == Spell::SHIELD ) {
+                const bool engagingEnemy = !unit.isArchers() && canAttackTarget( unit, *enemy );
+                if ( !canAttackTarget( *enemy, unit ) && !engagingEnemy ) continue;
+                const double before = enemy->getPotentialDamage( unit );
+                double after = before;
+                if ( spell == Spell::SHIELD ) {
+                    if ( !enemy->isArchers() || enemy->isHandFighting() ) continue;
+                    after /= spell.ExtraValue();
+                }
+                else {
+                    const int prior = unit.Modes( Battle::SP_STONESKIN ) ? Spell( Spell::STONESKIN ).ExtraValue() : 0;
+                    const int defense = unit.GetDefense();
+                    after *= attackMultiplier( enemy->GetAttack(), defense + spell.ExtraValue() - prior ) / attackMultiplier( enemy->GetAttack(), defense );
+                }
+                after = std::max( 1.0, std::floor( after ) );
+                const double saved = std::min<double>( unit.GetHitPoints(), before ) - std::min<double>( unit.GetHitPoints(), after );
+                value += healthStrengthValue( unit, std::max( 0.0, saved ) ) * rounds;
+            }
+            else if ( spell == Spell::HASTE ) {
+                const uint32_t currentSpeed = unit.GetSpeed( true, true );
+                const uint32_t newSpeed = Speed::getHasteSpeedFromSpell( currentSpeed );
+                const bool moreReach = !unit.isArchers() && !canAttackTarget( unit, *enemy )
+                                       && ( canAttackTarget( unit, *enemy, newSpeed ) || unit.Monster::isFlying() );
+                const bool initiative = currentSpeed <= enemy->GetSpeed( true, true ) && newSpeed > enemy->GetSpeed( true, true );
+                const bool advancing = !unit.isArchers() && !unit.isFlying() && !canAttackTarget( unit, *enemy );
+                if ( moreReach || initiative || advancing || unit.Modes( Battle::SP_SLOW ) )
+                    value = std::max( value, unit.GetStrength() * ( moreReach ? 0.25 : 0.1 ) );
+            }
+        }
+        return value;
+    }
+
     int32_t getUnitMovementTarget( Battle::Arena & arena, const Battle::Unit & currentUnit, const int32_t idx )
     {
         // First try to find the position that is reachable on the current turn
@@ -523,15 +685,13 @@ namespace
         assert( dstPos.isValidForUnit( currentUnit ) );
 
         const Battle::Position pos = arena.getClosestReachablePosition( currentUnit, dstPos );
-        assert( pos.isValidForUnit( currentUnit ) );
-
-        return pos.GetHead()->GetIndex();
+        return pos.isEmpty() ? currentUnit.GetHeadIndex() : pos.GetHead()->GetIndex();
     }
 
     bool isCommanderCanSpellcast( const Battle::Arena & arena, const HeroBase * commander )
     {
         return commander && ( !commander->isControlHuman() || Settings::Get().BattleAutoSpellcast() ) && commander->HaveSpellBook()
-               && !commander->Modes( Heroes::SPELLCASTED ) && !arena.isSpellcastDisabled();
+               && !commander->Modes( Heroes::SPELLCASTED ) && !arena.isSpellcastDisabled( commander );
     }
 
     double commanderMaximumSpellDamageValue( const HeroBase & commander )
@@ -593,10 +753,13 @@ namespace
 
             DEBUG_LOG( DBG_BATTLE, DBG_INFO, currentUnit.GetName() << " attacking enemy " << target.unit->GetName() << " from cell " << moveTargetIdx )
         }
-        else {
+        else if ( moveTargetIdx != currentUnit.GetHeadIndex() ) {
             actions.emplace_back( Battle::Command::MOVE, currentUnitUID, moveTargetIdx );
 
             DEBUG_LOG( DBG_BATTLE, DBG_INFO, currentUnit.GetName() << " moving to cell " << moveTargetIdx )
+        }
+        else {
+            actions.emplace_back( Battle::Command::SKIP, currentUnitUID );
         }
 
         return actions;
@@ -941,6 +1104,153 @@ Battle::Actions AI::BattlePlanner::planUnitTurn( Battle::Arena & arena, const Ba
         }
     }
 
+    if ( currentUnit.canSolmyrCast() ) {
+        double bestValue = 0;
+        int32_t bestCell = -1;
+        const Spell spell = currentUnit.getSolmyrSpell();
+        for ( int32_t cell = 0; cell < Battle::Board::sizeInCells; ++cell ) {
+            double value = 0;
+            for ( const auto & hit : arena.getSolmyrSpellTargets( currentUnit, cell ) ) {
+                const auto & target = *hit.defender;
+                const auto damage = target.CalculateSpellDamage( spell, currentUnit.getSolmyrPower(), nullptr, hit.damage, false, false, &currentUnit );
+                const double impact = target.GetStrength() * std::min( damage, target.GetHitPoints() ) / std::max( 1U, target.GetHitPoints() );
+                value += target.GetCurrentColor() == currentUnit.GetCurrentColor() ? -impact : impact;
+            }
+            if ( value > bestValue ) { bestValue = value; bestCell = cell; }
+        }
+        if ( bestCell >= 0 ) {
+            actions.emplace_back( Battle::Command::SOLMYR_SPELLCAST, currentUnit.GetUID(), bestCell );
+            return actions;
+        }
+    }
+
+    const bool continuingBattle = battleLikelyToContinue( arena, _myColor );
+
+    // Plan movement/attacking before Protect so the buff supports the unit's objective rather than delaying it.
+    std::optional<BattleTargetPair> plannedMelee;
+    if ( const auto * cast = currentUnit.getSpellcasting(); cast && cast->protect && continuingBattle && !currentUnit.isArchers() ) {
+        plannedMelee = _defensiveTactics ? meleeUnitDefense( arena, currentUnit ) : meleeUnitOffense( arena, currentUnit );
+        // An attack chosen by the normal planner takes precedence, especially when freeing a blocked archer.
+        if ( !plannedMelee->unit ) {
+            const int32_t goal = plannedMelee->cell == -1 ? currentUnit.GetHeadIndex() : getUnitMovementTarget( arena, currentUnit, plannedMelee->cell );
+            const Battle::Position goalPosition = Battle::Position::GetReachable( currentUnit, goal );
+            const bool advancing = goal != currentUnit.GetHeadIndex();
+            const Battle::Indexes route = advancing ? arena.GetPath( currentUnit, goalPosition ) : Battle::Indexes{};
+            Battle::Indexes destinations = arena.getAllAvailableMoves( currentUnit );
+            destinations.push_back( currentUnit.GetHeadIndex() );
+            const Battle::Unit * bestAlly = nullptr;
+            int32_t bestDestination = -1;
+            std::tuple<int, bool, double> bestRank{ std::numeric_limits<int>::lowest(), false, 0.0 };
+            for ( const auto * ally : arena.getForce( _myColor ) ) {
+                if ( ally == &currentUnit || !ally->isValid() || !currentUnit.canCastOnAlly( *ally ) || !readyForCombat( arena, *ally ) ) continue;
+                const double defenseValue = ( ally->Modes( Battle::SP_SHIELD ) ? 0.0 : combatBuffValue( arena, *ally, Spell::SHIELD, cast->duration ) )
+                                            + ( ally->Modes( Battle::SP_STONESKIN | Battle::SP_STEELSKIN ) ? 0.0 : combatBuffValue( arena, *ally, Spell::STONESKIN, cast->duration ) );
+                if ( defenseValue <= 0.0 ) continue;
+                // Protect must add a missing defense to the ally, not just refresh its timers.
+                if ( ally->Modes( Battle::SP_SHIELD ) && ally->Modes( Battle::SP_STONESKIN | Battle::SP_STEELSKIN ) ) continue;
+                for ( const auto destination : destinations ) {
+                    if ( arena.getUnitSpellcastPosition( currentUnit, *ally, destination ) < 0 ) continue;
+                    const Battle::Position position = Battle::Position::GetReachable( currentUnit, destination );
+                    const uint32_t remaining = Battle::Board::GetDistance( position, goalPosition );
+                    if ( remaining > 1 ) continue;
+                    // Keep up with the planned advance, allowing at most one hex of movement in exchange for the buff.
+                    const bool onRoute = advancing && destination != currentUnit.GetHeadIndex()
+                                         && std::find( route.begin(), route.end(), destination ) != route.end();
+                    const bool coveringArcher = ally->isArchers() && ( _defensiveTactics || !advancing );
+                    if ( !onRoute && !coveringArcher ) continue;
+                    const auto rank = std::make_tuple( -static_cast<int>( remaining ), ally->isArchers(), ally->GetStrength() );
+                    if ( rank > bestRank ) { bestRank = rank; bestAlly = ally; bestDestination = destination; }
+                }
+            }
+            if ( bestAlly ) {
+                actions.emplace_back( Battle::Command::UNIT_SPELLCAST, currentUnit.GetUID(), bestAlly->GetUID(), bestDestination );
+                return actions;
+            }
+        }
+    }
+
+    // Innate allied spells consume a creature action, independently of the hero's spell allowance.
+    if ( const auto * cast = currentUnit.getSpellcasting(); cast && !cast->protect ) {
+        const Spell spell( cast->spell );
+        const Battle::Unit * bestTarget = nullptr;
+        double bestValue = 0;
+        int bestStatusLevel = -1;
+        double attackValue = 0;
+        bool killShotAvailable = false;
+        for ( const auto * enemy : arena.getEnemyForce( currentUnit.GetCurrentColor() ) ) {
+            if ( !enemy->isValid() || enemy->isSuspended() || enemy->GetCurrentColor() == currentUnit.GetCurrentColor() ) continue;
+            const bool shooting = currentUnit.isArchers() && !currentUnit.isHandFighting();
+            if ( !shooting && !canAttackTarget( currentUnit, *enemy ) ) continue;
+            if ( currentUnit.getPotentialDamage( *enemy ) >= enemy->GetHitPoints() ) killShotAvailable = true;
+            const auto damageValue = [&currentUnit]( const Battle::Unit & target ) {
+                return healthStrengthValue( target, std::min( target.GetHitPoints(), currentUnit.getPotentialDamage( target ) ) );
+            };
+            // Compare actual useful damage, including the Lich cloud's collateral damage, without rolling combat RNG.
+            for ( const auto * cell : { enemy->GetPosition().GetHead(), enemy->GetPosition().GetTail() } ) {
+                if ( !cell ) continue;
+                double value = damageValue( *enemy );
+                if ( shooting && currentUnit.isAbilityPresent( fheroes2::MonsterAbilityType::AREA_SHOT ) ) {
+                    std::set<int32_t> considered{ enemy->GetHeadIndex() };
+                    for ( const auto index : Battle::Board::GetAroundIndexes( cell->GetIndex() ) ) {
+                        const auto * target = arena.GetTroopBoard( index );
+                        if ( !target || !target->isValid() || target->isSuspended() || !considered.insert( target->GetHeadIndex() ).second ) continue;
+                        value += ( target->GetCurrentColor() == currentUnit.GetCurrentColor() ? -1.0 : 1.0 ) * damageValue( *target );
+                    }
+                }
+                attackValue = std::max( attackValue, value );
+            }
+        }
+        for ( const auto * ally : arena.getForce( currentUnit.GetCurrentColor() ) ) {
+            if ( !arena.canUnitSpellcast( currentUnit, *ally ) ) continue;
+            const auto effects = ally->getCurrentSpellEffects();
+            if ( std::find( effects.begin(), effects.end(), spell ) != effects.end()
+                 || ( spell == Spell::STONESKIN && ally->Modes( Battle::SP_STEELSKIN ) ) ) continue;
+            if ( spell == Spell::HASTE && ally == &currentUnit ) continue;
+            if ( ( spell == Spell::BLOODLUST || spell == Spell::STONESKIN || spell == Spell::STEELSKIN ) && !readyForCombat( arena, *ally ) ) continue;
+            const int statusLevel = spell.isRestore() ? harmfulSpellLevel( *ally ) : 0;
+            double value = 0;
+            if ( spell.isResurrect() ) {
+                value = std::min( ally->GetMissingHitPoints(), fheroes2::getResurrectPoints( spell, currentUnit.getActiveSpellPower(), nullptr ) );
+                value = healthStrengthValue( *ally, value * restorationContribution( arena, *ally ) );
+            }
+            else if ( spell.isRestore() ) {
+                if ( !ally->Modes( Battle::IS_BAD_MAGIC ) && !criticallyWounded( arena, *ally ) ) continue;
+                value = std::min( ally->getHealableHitPoints(),
+                                  fheroes2::getHPRestorePoints( spell, currentUnit.getActiveSpellPower(), nullptr ) );
+                if ( ally->Modes( Battle::IS_BAD_MAGIC ) ) value += ally->GetHitPoints() * ( 0.15 + 0.1 * statusLevel );
+                value = healthStrengthValue( *ally, value );
+            }
+            else if ( spell == Spell::DISPEL ) {
+                if ( ally->Modes( Battle::IS_BAD_MAGIC ) ) value = healthStrengthValue( *ally, ally->GetHitPoints() * 0.25 );
+                if ( ally->isDoomed() ) {
+                    const uint32_t tick = std::max( 1U, ally->Monster::GetHitPoints() / 4 );
+                    value += healthStrengthValue( *ally, std::min( ally->GetHitPoints(), tick * ally->getDoomedRounds() ) );
+                }
+            }
+            else if ( spell == Spell::ANTIMAGIC ) {
+                const HeroBase * enemy = arena.getEnemyCommander( _myColor );
+                const bool magicThreat = enemy && ( enemy->GetSpellPoints() > 0 || arena.hasUsedDangerousMagic( enemy->GetColor() ) );
+                if ( ( !magicThreat && !ally->Modes( Battle::IS_BAD_MAGIC ) ) || !continuingBattle ) continue;
+                value = healthStrengthValue( *ally, ally->GetHitPoints() * ( ally->Modes( Battle::IS_BAD_MAGIC ) ? 0.35 : 0.1 ) );
+            }
+            else {
+                if ( !continuingBattle ) continue;
+                value = combatBuffValue( arena, *ally, spell, cast->duration );
+                // Prefer preparing useful ranged Bless before contact, instead of waiting for the caster's shot to lose value in melee.
+                // This is a setup preference; zero gain, short buffs, kill shots and imminent threats retain the normal valuation.
+                if ( spell == Spell::BLESS && cast->duration >= 3 && !killShotAvailable && canPrepareRangedBless( arena, currentUnit, *ally ) ) value *= 2.0;
+            }
+            if ( ally->Modes( Battle::TR_MOVED ) && !spell.isResurrect() ) value *= 0.5;
+            if ( value > attackValue && ( statusLevel > bestStatusLevel || ( statusLevel == bestStatusLevel && value > bestValue ) ) ) {
+                bestStatusLevel = statusLevel; bestValue = value; bestTarget = ally;
+            }
+        }
+        if ( bestTarget && bestValue > attackValue ) {
+            actions.emplace_back( Battle::Command::UNIT_SPELLCAST, currentUnit.GetUID(), bestTarget->GetUID() );
+            return actions;
+        }
+    }
+
     // Step 4. Current unit decision tree
     const size_t actionsSize = actions.size();
 
@@ -952,8 +1262,11 @@ Battle::Actions AI::BattlePlanner::planUnitTurn( Battle::Arena & arena, const Ba
         // Melee unit decision tree (both flyers and walkers)
         BattleTargetPair target;
 
-        // Determine unit target or cell to move to
-        if ( _defensiveTactics ) {
+        // Reuse the objective evaluated for Protect if the spell did not offer a useful move.
+        if ( plannedMelee ) {
+            target = *plannedMelee;
+        }
+        else if ( _defensiveTactics ) {
             target = meleeUnitDefense( arena, currentUnit );
         }
         else {
@@ -1122,7 +1435,7 @@ void AI::BattlePlanner::analyzeBattleState( const Battle::Arena & arena, const B
                 return true;
             }
 
-            if ( commander->GetLevelSkill( Skill::Secondary::ARCHERY ) != Skill::Level::NONE ) {
+            if ( commander->getEffectiveSecondarySkillLevel( Skill::Secondary::ARCHERY ) != Skill::Level::NONE ) {
                 return true;
             }
 
@@ -1168,6 +1481,16 @@ void AI::BattlePlanner::analyzeBattleState( const Battle::Arena & arena, const B
         _enemySpellStrength = enemyCommander->GetMagicStrategicValue( _myArmyStrength );
         _enemyShootersStrength += commanderMaximumSpellDamageValue( *enemyCommander );
     }
+
+    const double myArtifactStrength = _commander ? _commander->getArmyStrengthMultiplier() : 1.0;
+    const double enemyArtifactStrength = enemyCommander ? enemyCommander->getArmyStrengthMultiplier() : 1.0;
+    _myArmyStrength *= myArtifactStrength;
+    _myShootersStrength *= myArtifactStrength;
+    _myRangedUnitsOnly *= myArtifactStrength;
+    _enemyArmyStrength *= enemyArtifactStrength;
+    _enemyShootersStrength *= enemyArtifactStrength;
+    _enemyRangedUnitsOnly *= enemyArtifactStrength;
+    _enemySpellStrength *= enemyArtifactStrength;
 
     assert( _myArmyStrength > 0.0 && _enemyArmyStrength > 0.0 );
 
@@ -1229,10 +1552,14 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
     // Current unit can be under the influence of the Hypnotize spell
     const Battle::Units enemies( arena.getEnemyForce( _myColor ).getUnits(), Battle::Units::REMOVE_INVALID_UNITS_AND_SPECIFIED_UNIT, &currentUnit );
 
+    if ( enemies.empty() ) {
+        return actions;
+    }
+
     // Assess the current threat level and decide whether to retreat to another position
     const int32_t retreatPositionIndex = [&arena, &currentUnit, &enemies]() -> int32_t {
-        // There is no point in trying to retreat from flying units regardless of their speed
-        if ( std::any_of( enemies.begin(), enemies.end(), []( const Battle::Unit * enemy ) {
+        // Ordinary archers can fight in melee. Phantom Archers need to find space to shoot if a flier is unable to follow.
+        if ( !currentUnit.hasMagicArrows() && std::any_of( enemies.begin(), enemies.end(), []( const Battle::Unit * enemy ) {
                  assert( enemy != nullptr );
 
                  return enemy->isFlying();
@@ -1242,8 +1569,7 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
 
         struct PositionCharacteristics
         {
-            // Indexes of the head cells of all enemy units that can potentially reach this position
-            std::set<int32_t> threateningEnemiesIndexes;
+            std::vector<const Battle::Unit *> threateningEnemies;
             // Distance between this position and the nearest enemy unit
             uint32_t distanceToNearestEnemy{ UINT32_MAX };
         };
@@ -1344,7 +1670,7 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
                     }( position );
 
                     if ( isPositionUnderEnemyThreat ) {
-                        characteristics.threateningEnemiesIndexes.insert( enemy->GetHeadIndex() );
+                        characteristics.threateningEnemies.push_back( enemy );
                     }
 
                     characteristics.distanceToNearestEnemy
@@ -1372,7 +1698,7 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
             const auto & [position, characteristics] = *currentPositionIter;
 
             // If the current position is not in danger, then nothing special should be done
-            if ( characteristics.threateningEnemiesIndexes.empty() ) {
+            if ( characteristics.threateningEnemies.empty() ) {
                 return static_cast<int32_t>( -1 );
             }
 
@@ -1380,23 +1706,12 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
             assert( currentUnitSpeed > Speed::STANDING );
 
             // The current position is in danger, let's evaluate the possibility of a retreat
-            const bool isItWorthTryingToRetreat = std::all_of( characteristics.threateningEnemiesIndexes.begin(), characteristics.threateningEnemiesIndexes.end(),
-                                                               [&arena, currentUnitSpeed]( const int32_t enemyIdx ) {
-                                                                   const Battle::Unit * enemy = arena.GetTroopBoard( enemyIdx );
-                                                                   assert( enemy != nullptr && !enemy->isFlying() );
-
-                                                                   // Also consider the next turn, even if this unit has already acted during the current turn
-                                                                   const uint32_t enemySpeed = enemy->GetSpeed( false, true );
-
-                                                                   // We can always retreat from an immovable enemy
-                                                                   if ( enemySpeed == Speed::STANDING ) {
-                                                                       return true;
-                                                                   }
-
-                                                                   // In order for it to make sense to try to retreat from the enemy, the enemy should be somewhat
-                                                                   // slower
-                                                                   return ( enemySpeed + 2 < currentUnitSpeed );
-                                                               } );
+            const bool isItWorthTryingToRetreat
+                = std::all_of( characteristics.threateningEnemies.begin(), characteristics.threateningEnemies.end(), [currentUnitSpeed]( const Battle::Unit * enemy ) {
+                      // Consider the next turn even if the enemy has already acted.
+                      const uint32_t enemySpeed = enemy->GetSpeed( false, true );
+                      return enemySpeed == Speed::STANDING || ( !enemy->isFlying() && enemySpeed + 2 < currentUnitSpeed );
+                  } );
 
             if ( !isItWorthTryingToRetreat ) {
                 return -1;
@@ -1414,7 +1729,7 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
             assert( position.GetHead() != nullptr && characteristics.distanceToNearestEnemy > 0 );
 
             // Only completely safe positions are considered as candidates
-            if ( !characteristics.threateningEnemiesIndexes.empty() ) {
+            if ( !characteristics.threateningEnemies.empty() ) {
                 continue;
             }
 
@@ -1450,6 +1765,9 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
     }
     // Archers are blocked and there is nowhere to retreat, they are fighting in melee
     else if ( currentUnit.isHandFighting() ) {
+        if ( currentUnit.hasMagicArrows() ) {
+            return actions;
+        }
         BattleTargetPair target;
         int32_t bestOutcome = INT32_MIN;
 
@@ -1464,7 +1782,7 @@ Battle::Actions AI::BattlePlanner::archerDecision( Battle::Arena & arena, const 
             }
 
             const uint32_t archerMeleeDmg = currentUnit.getPotentialDamage( *enemy );
-            const uint32_t retaliatoryDmg = enemy->EstimateRetaliatoryDamage( archerMeleeDmg );
+            const uint32_t retaliatoryDmg = enemy->EstimateRetaliatoryDamage( archerMeleeDmg, &currentUnit );
             const int32_t damageDiff = static_cast<int32_t>( archerMeleeDmg ) - static_cast<int32_t>( retaliatoryDmg );
             if ( bestOutcome < damageDiff ) {
                 bestOutcome = damageDiff;
@@ -1629,6 +1947,10 @@ AI::BattleTargetPair AI::BattlePlanner::meleeUnitOffense( Battle::Arena & arena,
 
     BattleTargetPair target;
 
+    if ( enemies.empty() ) {
+        return target;
+    }
+
     // 1. Choose the best target within reach, if any
     {
         getMeleeBestOutcome( arena, currentUnit, enemies, target );
@@ -1665,16 +1987,16 @@ AI::BattleTargetPair AI::BattlePlanner::meleeUnitOffense( Battle::Arena & arena,
                     continue;
                 }
 
-                maxPriority = priority;
-
                 const Battle::Position pos = Battle::Position::GetPosition( currentUnit, nearestCellInfo.idx );
                 assert( pos.isValidForUnit( currentUnit ) );
 
                 const Battle::Indexes path = arena.GetPath( currentUnit, pos );
-                assert( !path.empty() );
+                if ( path.empty() ) {
+                    continue;
+                }
 
                 const Castle * castle = Battle::Arena::GetCastle();
-                const bool isMoatBuilt = castle && castle->isBuild( BUILD_MOAT );
+                const bool isMoatBuilt = !currentUnit.isIgnoringMoat() && castle && castle->isBuild( BUILD_MOAT );
 
                 // Unit rushes through the moat, step into the moat to get more freedom of action on the next turn
                 if ( isMoatBuilt && Battle::Board::isMoatIndex( path.back(), currentUnit ) ) {
@@ -1683,7 +2005,11 @@ AI::BattleTargetPair AI::BattlePlanner::meleeUnitOffense( Battle::Arena & arena,
                     DEBUG_LOG( DBG_BATTLE, DBG_TRACE, "- Going after target " << enemy->GetName() << ", stopping in the moat at cell " << target.cell )
                 }
                 else if ( _cautiousOffensive ) {
-                    target.cell = findOptimalPositionForSubsequentAttack( arena, path, currentUnit, enemies );
+                    const int32_t stop = findOptimalPositionForSubsequentAttack( arena, path, currentUnit, enemies );
+                    if ( stop == -1 ) {
+                        continue;
+                    }
+                    target.cell = stop;
 
                     DEBUG_LOG( DBG_BATTLE, DBG_TRACE, "- Going after target " << enemy->GetName() << " using a cautious offensive, stopping at cell " << target.cell )
                 }
@@ -1692,6 +2018,7 @@ AI::BattleTargetPair AI::BattlePlanner::meleeUnitOffense( Battle::Arena & arena,
 
                     DEBUG_LOG( DBG_BATTLE, DBG_TRACE, "- Going after target " << enemy->GetName() << ", stopping at cell " << target.cell )
                 }
+                maxPriority = priority;
             }
         };
 

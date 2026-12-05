@@ -21,11 +21,17 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
+#include <optional>
+
+#include "building_trade.h"
+#include "castle.h"
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
+#include "dialog_building_trade.h"
 #include "game_assets.h"
 #include "icn.h"
 #include "image.h"
+#include "kingdom.h"
 #include "localevent.h"
 #include "math_base.h"
 #include "payment.h"
@@ -35,14 +41,29 @@
 #include "ui_button.h"
 #include "ui_text.h"
 
-int Dialog::BuyBoat( bool enable )
+bool Dialog::BuyBoat( const Castle & castle )
 {
     fheroes2::Display & display = fheroes2::Display::instance();
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
 
-    Resource::BoxSprite rbs( PaymentConditions::BuyBoat(), fheroes2::boxAreaWidthPx );
+    const Funds cost = PaymentConditions::BuyBoat();
+    const Kingdom & kingdom = castle.GetKingdom();
+    const bool canLaunch = castle.AllowBuyBoat( false );
+    const bool canBuy = canLaunch && kingdom.AllowPayment( cost );
+    std::optional<fheroes2::BuildingTrade> trade;
+    if ( canLaunch && !canBuy ) {
+        const uint32_t markets = fheroes2::getMarketplaceCount( kingdom );
+        if ( markets > 0 ) {
+            trade.emplace( kingdom.GetFunds(), cost, markets );
+            if ( !trade->autoAssign( false ) ) {
+                trade.reset();
+            }
+        }
+    }
+
+    Resource::BoxSprite rbs( cost, fheroes2::boxAreaWidthPx );
 
     const fheroes2::Sprite & sprite = Assets::getImage( ICN::BOATWIND, 0 );
     fheroes2::Text text{ _( "Build a new ship:" ), fheroes2::FontType::normalWhite() };
@@ -67,10 +88,10 @@ int Dialog::BuyBoat( bool enable )
     rbs.Redraw();
 
     // buttons
-    fheroes2::ButtonGroup buttonGroup( box_rt, Dialog::OK | Dialog::CANCEL );
+    fheroes2::ButtonGroup buttonGroup( box_rt, ( trade ? Dialog::TRADE : Dialog::OK ) | Dialog::CANCEL );
     fheroes2::ButtonBase & buttonOkay = buttonGroup.button( 0 );
 
-    if ( !enable ) {
+    if ( !canBuy && !trade ) {
         buttonOkay.press();
         buttonOkay.disable();
     }
@@ -83,10 +104,19 @@ int Dialog::BuyBoat( bool enable )
     // message loop
     while ( le.HandleEvents() ) {
         const int result = buttonGroup.processEvents();
-        if ( result != Dialog::ZERO ) {
-            return result;
+        if ( result == Dialog::CANCEL ) {
+            break;
+        }
+        if ( result == Dialog::OK ) {
+            return castle.BuyBoat();
+        }
+        if ( result == Dialog::TRADE ) {
+            if ( fheroes2::showBuildingTrade( *trade, _( "Boat" ) ) ) {
+                return castle.BuyBoat( &*trade );
+            }
+            display.render();
         }
     }
 
-    return Dialog::ZERO;
+    return false;
 }

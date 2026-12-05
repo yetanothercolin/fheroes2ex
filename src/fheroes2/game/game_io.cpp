@@ -27,6 +27,8 @@
 #include <cctype>
 #include <cstdint>
 #include <ctime>
+#include <functional>
+#include <optional>
 #include <ostream>
 #include <utility>
 
@@ -39,6 +41,7 @@
 #include "logging.h"
 #include "maps_fileinfo.h"
 #include "save_format_version.h"
+#include "scenario_rules.h"
 #include "serialize.h"
 #include "settings.h"
 #include "system.h"
@@ -61,6 +64,11 @@ namespace
 
     std::string lastSaveName;
 
+    bool isSupportedSaveFormat( const uint16_t version )
+    {
+        return version == CURRENT_FORMAT_VERSION || ( version >= LAST_SUPPORTED_FORMAT_VERSION && version <= FORMAT_VERSION_1180_RELEASE );
+    }
+
     struct HeaderSAV final
     {
         enum
@@ -81,6 +89,17 @@ namespace
             info.worldDay = worldDay;
             info.worldWeek = worldWeek;
             info.worldMonth = worldMonth;
+            grouping.scenarioFile = fi.filename;
+            grouping.seed = world.GetMapSeed();
+            grouping.hasSeed = true;
+            grouping.isCampaign = ( type & Game::TYPE_CAMPAIGN ) != 0;
+            if ( grouping.isCampaign ) {
+                auto & campaign = Campaign::CampaignSaveData::Get();
+                campaign.ensurePlaythroughId( grouping.seed );
+                grouping.campaignRun = campaign.getPlaythroughId();
+                grouping.campaign = campaign.getCampaignID();
+                grouping.chapter = campaign.getCurrentScenarioID();
+            }
 
             if ( fi.version != GameVersion::SUCCESSION_WARS ) {
                 requirements |= REQUIRES_POL_RESOURCES;
@@ -90,16 +109,116 @@ namespace
         uint16_t requirements{ 0 };
         Maps::FileInfo info;
         int32_t gameType{ 0 };
+        Maps::SaveGrouping grouping;
     };
 
     OStreamBase & operator<<( OStreamBase & stream, const HeaderSAV & hdr )
     {
-        return stream << hdr.requirements << hdr.info << hdr.gameType;
+        stream << hdr.requirements << hdr.info << hdr.gameType;
+        if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+            stream << hdr.grouping.seed << static_cast<uint32_t>( hdr.grouping.campaignRun >> 32 ) << static_cast<uint32_t>( hdr.grouping.campaignRun )
+                   << hdr.grouping.campaign << hdr.grouping.chapter;
+        }
+        return stream;
     }
 
     IStreamBase & operator>>( IStreamBase & stream, HeaderSAV & hdr )
     {
-        return stream >> hdr.requirements >> hdr.info >> hdr.gameType;
+        stream >> hdr.requirements >> hdr.info >> hdr.gameType;
+        hdr.grouping.scenarioFile = hdr.info.filename;
+        hdr.grouping.isCampaign = ( hdr.gameType & Game::TYPE_CAMPAIGN ) != 0;
+        if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+            uint32_t high = 0, low = 0;
+            stream >> hdr.grouping.seed >> high >> low >> hdr.grouping.campaign >> hdr.grouping.chapter;
+            hdr.grouping.campaignRun = ( static_cast<uint64_t>( high ) << 32 ) | low;
+            hdr.grouping.hasSeed = true;
+        }
+        return stream;
+    }
+
+    // Old headers omit the seed. Locate the duplicate map descriptor in Settings, then read only its
+    // surrounding scalar fields. Never deserialize World, Settings or Players while listing saves.
+    void readLegacyGrouping( StreamFile & file, HeaderSAV & header )
+    {
+        // Legacy saves use compressed-chunk format 0. Decompress into the final buffer instead of
+        // copying the entire world through two additional streams just to inspect its metadata.
+        const uint32_t rawSize = file.get32();
+        const uint32_t zipSize = file.get32();
+        const uint16_t compressionVersion = file.get16();
+        file.skip( 2 );
+        if ( file.fail() || compressionVersion != 0 || rawSize < 16 || zipSize == 0 || zipSize > file.size() ) return;
+        const auto compressed = file.getRaw( zipSize );
+        const auto bytes = Compression::unzipData( compressed.data(), compressed.size(), rawSize );
+        if ( bytes.size() != rawSize ) return;
+        if ( bytes[bytes.size() - 2] != 0xFF || bytes.back() != 0x03 ) return;
+        RWStreamBuf signature;
+        signature.setBigendian( true );
+        signature << header.info.filename << header.info.name << header.info.description;
+        if ( signature.size() < 12 ) return;
+        const auto search = std::boyer_moore_horspool_searcher( signature.data(), signature.data() + signature.size() );
+        auto match = std::search( bytes.begin(), bytes.end(), search );
+        if ( match == bytes.end() ) return;
+        const size_t offset = static_cast<size_t>( match - bytes.begin() );
+        if ( std::search( match + 1, bytes.end(), search ) != bytes.end() ) return;
+
+        const auto read32 = [&bytes]( const size_t pos ) {
+            return ( uint32_t{ bytes[pos] } << 24 ) | ( uint32_t{ bytes[pos + 1] } << 16 ) | ( uint32_t{ bytes[pos + 2] } << 8 ) | bytes[pos + 3];
+        };
+        std::optional<uint32_t> seed;
+        for ( size_t languageLength = 0; languageLength <= 32 && offset >= languageLength + 8; ++languageLength ) {
+            const size_t languageStart = offset - languageLength - 4;
+            if ( read32( languageStart ) != languageLength ) continue;
+            const bool language = std::all_of( bytes.begin() + languageStart + 4, bytes.begin() + offset, []( const unsigned char c ) {
+                return std::isalpha( c ) || c == '-' || c == '_';
+            } );
+            if ( !language ) continue;
+            if ( seed ) return;
+            seed = read32( languageStart - 4 );
+        }
+        if ( !seed ) return;
+        ROStreamBuf tail( bytes );
+        tail.setBigendian( true );
+        tail.seek( offset );
+        Maps::FileInfo info;
+        int32_t difficulty = 0, type = 0;
+        tail >> info >> difficulty >> type;
+        if ( tail.fail() || type != header.gameType || info.filename != header.info.filename || info.name != header.info.name
+             || info.width != header.info.width || info.height != header.info.height ) return;
+        if ( Game::GetVersionOfCurrentSaveFile() < FORMAT_VERSION_PRE1_1101_RELEASE ) tail.skip( 4 );
+        uint32_t colors = 0;
+        if ( Game::GetVersionOfCurrentSaveFile() < FORMAT_VERSION_1109_RELEASE ) {
+            colors = tail.get32();
+            tail.skip( 4 );
+        }
+        else {
+            PlayerColorsSet value = 0;
+            PlayerColor current = PlayerColor::NONE;
+            tail >> value >> current;
+            colors = value;
+        }
+        if ( ( colors & ~static_cast<uint32_t>( Color::allPlayerColors() ) ) != 0 ) return;
+        for ( const auto color : PlayerColorsVector( static_cast<PlayerColorsSet>( colors ) ) ) {
+            (void)color;
+            tail.skip( 4 ); // BitModes.
+            if ( Game::GetVersionOfCurrentSaveFile() < FORMAT_VERSION_1009_RELEASE ) tail.skip( 4 );
+            tail.skip( 4 ); // Control.
+            tail.skip( Game::GetVersionOfCurrentSaveFile() < FORMAT_VERSION_1109_RELEASE ? 12 : 6 ); // Color, race and allies.
+            std::string name;
+            tail >> name;
+            tail.skip( 8 + 4 + 1 ); // Focus, AI personality and handicap; no global player registration or hero lookup.
+        }
+        tail.skip( Game::GetVersionOfCurrentSaveFile() < FORMAT_VERSION_1109_RELEASE ? 8 : 5 ); // GameOver.
+        if ( tail.fail() ) return;
+        if ( header.grouping.isCampaign ) {
+            int32_t campaign = -1, chapter = -1;
+            tail >> campaign >> chapter;
+            if ( tail.fail() || campaign < 0 || campaign > Campaign::VOYAGE_HOME_CAMPAIGN || chapter < 0 || chapter >= 32 ) return;
+            header.grouping.campaign = campaign;
+            header.grouping.chapter = chapter;
+        }
+        else if ( tail.size() != 2 ) return;
+        header.grouping.seed = *seed;
+        header.grouping.hasSeed = true;
     }
 }
 
@@ -141,6 +260,7 @@ bool Game::Save( const std::string & filePath, const bool autoSave /* = false */
     RWStreamBuf dataStream;
     dataStream.setBigendian( true );
 
+    fheroes2ex::saveScenarioRules( dataStream );
     dataStream << World::Get() << conf << GameOver::Result::Get();
     if ( dataStream.fail() ) {
         return false;
@@ -202,7 +322,7 @@ fheroes2::GameMode Game::Load( const std::string & filePath )
 
     DEBUG_LOG( DBG_GAME, DBG_TRACE, "Version of the file " << filePath << ": " << saveFileVersion )
 
-    if ( saveFileVersion > CURRENT_FORMAT_VERSION || saveFileVersion < LAST_SUPPORTED_FORMAT_VERSION ) {
+    if ( !isSupportedSaveFormat( saveFileVersion ) ) {
         std::string errorMessage( _( "Unsupported save format: " ) );
         errorMessage += std::to_string( saveFileVersion );
         errorMessage += ".\n";
@@ -246,6 +366,17 @@ fheroes2::GameMode Game::Load( const std::string & filePath )
         return fheroes2::GameMode::CANCEL;
     }
 
+    if ( saveFileVersion == CURRENT_FORMAT_VERSION ) {
+        fheroes2ex::loadScenarioRules( dataStream );
+    }
+    else {
+        // Upstream saves always keep upstream balance, regardless of sidecars.
+        fheroes2ex::ScenarioRules::reset();
+    }
+    if ( dataStream.fail() ) {
+        showGenericErrorMessage();
+        return fheroes2::GameMode::CANCEL;
+    }
     dataStream >> World::Get() >> conf >> GameOver::Result::Get();
     if ( dataStream.fail() ) {
         showGenericErrorMessage();
@@ -257,6 +388,7 @@ fheroes2::GameMode Game::Load( const std::string & filePath )
     if ( conf.isCampaignGameType() ) {
         Campaign::CampaignSaveData & saveData = Campaign::CampaignSaveData::Get();
         dataStream >> saveData;
+        saveData.ensurePlaythroughId( world.GetMapSeed() );
 
         if ( !saveData.isStarting() && saveData.getCurrentScenarioInfoId() == saveData.getLastCompletedScenarioInfoID() ) {
             // This is the end of the current scenario. We should show next scenario selection.
@@ -284,6 +416,8 @@ fheroes2::GameMode Game::Load( const std::string & filePath )
         fheroes2::showStandardTextMessage( _( "Warning" ), warningMessage, Dialog::OK );
     }
 
+    conf.restoreScenarioRulesSnapshot( conf.getCurrentMapInfo().filename, fheroes2ex::ScenarioRules::get().yaml() );
+
     Game::SetLastSaveName( filePath );
     conf.SetGameType( conf.GameType() | Game::TYPE_LOADFILE );
 
@@ -304,8 +438,13 @@ fheroes2::GameMode Game::Load( const std::string & filePath )
     return returnValue;
 }
 
-bool Game::LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo )
+bool Game::LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo, const bool readGrouping )
 {
+    struct VersionRestorer
+    {
+        uint16_t previous = Game::GetVersionOfCurrentSaveFile();
+        ~VersionRestorer() { Game::SetVersionOfCurrentSaveFile( previous ); }
+    } versionRestorer;
     DEBUG_LOG( DBG_GAME, DBG_INFO, filePath )
 
     StreamFile fs;
@@ -331,7 +470,7 @@ bool Game::LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo )
 
     DEBUG_LOG( DBG_GAME, DBG_TRACE, "Version of the file " << filePath << ": " << saveFileVersion )
 
-    if ( saveFileVersion > CURRENT_FORMAT_VERSION || saveFileVersion < LAST_SUPPORTED_FORMAT_VERSION ) {
+    if ( !isSupportedSaveFormat( saveFileVersion ) ) {
         return false;
     }
 
@@ -348,7 +487,9 @@ bool Game::LoadSAV2FileInfo( std::string filePath, Maps::FileInfo & fileInfo )
         return false;
     }
 
+    if ( readGrouping && saveFileVersion != CURRENT_FORMAT_VERSION ) readLegacyGrouping( fs, header );
     fileInfo = std::move( header.info );
+    fileInfo.saveGrouping = std::move( header.grouping );
     fileInfo.filename = std::move( filePath );
 
     return true;
@@ -376,7 +517,7 @@ void Game::SetLastSaveName( const std::string & name )
 
 std::string Game::GetSaveDir()
 {
-    return System::concatPath( System::concatPath( System::GetDataDirectory( "fheroes2" ), "files" ), "save" );
+    return System::concatPath( System::concatPath( System::concatPath( System::GetDataDirectory( "fheroes2" ), "files" ), "save" ), "fheroes2ex" );
 }
 
 std::string Game::GetSaveFileBaseName()

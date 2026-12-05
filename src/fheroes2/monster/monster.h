@@ -129,7 +129,12 @@ public:
         RANDOM_MONSTER_LEVEL_3,
         RANDOM_MONSTER_LEVEL_4,
 
+        FROST_WYRM,
+        SOLMYR, // Only created by Solmyr's Lamp; excluded from map and random rosters.
+
         // IMPORTANT! Put all new monsters just above this line.
+        PHANTOM_ARCHER, // Battle-only summon.
+
         MONSTER_COUNT
     };
 
@@ -234,7 +239,12 @@ public:
         return isAbilityPresent( fheroes2::MonsterAbilityType::ELEMENTAL );
     }
 
-    bool isUndead() const
+    bool isConstruct() const
+    {
+        return isAbilityPresent( fheroes2::MonsterAbilityType::CONSTRUCT );
+    }
+
+    virtual bool isUndead() const
     {
         return isAbilityPresent( fheroes2::MonsterAbilityType::UNDEAD );
     }
@@ -253,6 +263,8 @@ public:
     {
         return GetShots() > 0;
     }
+
+    bool isAIRecruitmentDeferred() const;
 
     bool isAllowUpgrade() const
     {
@@ -287,7 +299,7 @@ public:
     bool isAffectedByMorale() const
     {
         // TODO: possible optimization: run through all abilities once.
-        return !( isUndead() || isElemental() );
+        return !( isUndead() || isElemental() || isConstruct() );
     }
 
     bool isAbilityPresent( const fheroes2::MonsterAbilityType abilityType ) const;
@@ -297,6 +309,8 @@ public:
     double GetMonsterStrength( int attack = -1, int defense = -1 ) const;
 
     int32_t ICNMonh() const;
+
+    bool isRandomPoolEligible() const;
 
     uint32_t GetSpriteIndex() const
     {

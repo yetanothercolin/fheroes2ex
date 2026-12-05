@@ -102,7 +102,10 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
 
     // Default text for status bar.
     std::string defaultStatusBarText;
-    if ( hero == nullptr || !hero->HaveSpellBook() ) {
+    if ( GetLevelMageGuild() == 0 ) {
+        defaultStatusBarText = _( "No Mage Guild has been built here." );
+    }
+    else if ( hero == nullptr || !hero->HaveSpellBook() ) {
         defaultStatusBarText = _( "The above spells are available here." );
     }
     else {
@@ -111,7 +114,9 @@ Castle::MageGuildDialogResult Castle::_openMageGuild( const Heroes * hero ) cons
 
     const int guildLevel = GetLevelMageGuild();
 
-    fheroes2::renderMageGuildBuilding( _race, guildLevel, dialogOffset );
+    if ( guildLevel > 0 ) {
+        fheroes2::renderMageGuildBuilding( _race, guildLevel, dialogOffset );
+    }
 
     const bool haveLibraryCapability = HaveLibraryCapability();
     const bool hasLibrary = isLibraryBuilt();

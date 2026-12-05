@@ -58,6 +58,7 @@
 #include "resource.h"
 #include "route.h"
 #include "save_format_version.h"
+#include "scenario_rules.h"
 #include "serialize.h"
 #include "settings.h"
 #include "tools.h"
@@ -281,7 +282,7 @@ World & World::Get()
     return insideWorld;
 }
 
-void World::Defaults()
+void World::Defaults( const bool initializeHeroes )
 {
     // playing kingdom
     vec_kingdoms.Init();
@@ -290,8 +291,9 @@ void World::Defaults()
     // this has to be generated before initializing heroes, as campaign-specific heroes start at a higher level and thus have to simulate level ups
     _seed = Rand::Get( std::numeric_limits<uint32_t>::max() );
 
-    // initialize all heroes
-    vec_heroes.Init();
+    if ( initializeHeroes ) {
+        vec_heroes.Init();
+    }
 
     vec_castles.Init();
 }
@@ -333,6 +335,45 @@ void World::Reset()
     heroIdAsLossCondition = Heroes::UNKNOWN;
 
     _seed = 0;
+    _hasWaterTravel = true;
+    _hasPenalizedTerrain = true;
+}
+
+void World::_initializeTravelRules()
+{
+    if ( !fheroes2ex::ScenarioRules::get().adaptToTerrain() ) {
+        _hasWaterTravel = true;
+        _hasPenalizedTerrain = true;
+        return;
+    }
+
+    _hasWaterTravel = _detectWaterTravel();
+    _hasPenalizedTerrain = std::any_of( vec_tiles.begin(), vec_tiles.end(), []( const Maps::Tile & tile ) {
+        return !tile.isRoad() && Maps::Ground::GetPenalty( tile, Skill::Level::NONE ) > Maps::Ground::defaultGroundPenalty;
+    } );
+}
+
+bool World::_detectWaterTravel() const
+{
+    if ( std::any_of( vec_tiles.begin(), vec_tiles.end(), []( const Maps::Tile & tile ) {
+             const auto object = tile.getMainObjectType();
+             return tile.isWater() && ( object == MP2::OBJ_BOAT || object == MP2::OBJ_HERO );
+         } ) ) {
+        return true;
+    }
+
+    const auto & rules = fheroes2ex::ScenarioRules::get();
+    return std::any_of( vec_castles.begin(), vec_castles.end(), [&rules]( const Castle * castle ) {
+        if ( !castle->HasSeaAccess() ) {
+            return false;
+        }
+        if ( castle->isBuild( BUILD_SHIPYARD ) ) {
+            return true;
+        }
+        const int race = castle->GetRace();
+        const bool canBuildCastle = !castle->isBuildingDisabled( BUILD_CASTLE ) && !rules.isBuildingBanned( race, BUILD_CASTLE );
+        return ( castle->isCastle() || canBuildCastle ) && !castle->isBuildingDisabled( BUILD_SHIPYARD ) && !rules.isBuildingBanned( race, BUILD_SHIPYARD );
+    } );
 }
 
 void World::generateBattleOnlyMap( const int32_t groundType )
@@ -360,6 +401,7 @@ void World::generateUninitializedMap( const int32_t size )
     assert( size > 0 );
 
     Reset();
+    fheroes2ex::ScenarioRules::reset();
 
     width = size;
     height = size;
@@ -718,8 +760,36 @@ MapsIndexes World::GetTeleportEndPoints( const int32_t index ) const
         return result;
     }
 
+    const auto network = _allTeleports.find( entranceObjectPart->icnIndex );
+    if ( network == _allTeleports.end() ) {
+        return result;
+    }
+    if ( fheroes2ex::ScenarioRules::get().deterministicStoneLiths() ) {
+        MapsIndexes ordered;
+        for ( const int32_t endpoint : network->second ) {
+            const auto & tile = getTile( endpoint );
+            if ( tile.getMainObjectType( false ) == MP2::OBJ_STONE_LITHS && tile.isWater() == entranceTile.isWater() ) {
+                ordered.push_back( endpoint );
+            }
+        }
+        std::sort( ordered.begin(), ordered.end() );
+        const auto entrance = std::find( ordered.begin(), ordered.end(), index );
+        if ( entrance == ordered.end() ) {
+            return result;
+        }
+        const size_t start = static_cast<size_t>( std::distance( ordered.begin(), entrance ) );
+        for ( size_t hop = 1; hop < ordered.size(); ++hop ) {
+            const int32_t endpoint = ordered[( start + hop ) % ordered.size()];
+            const auto & tile = getTile( endpoint );
+            if ( tile.getMainObjectType() == MP2::OBJ_STONE_LITHS && tile.getHero() == nullptr ) {
+                return { endpoint };
+            }
+        }
+        return result;
+    }
+
     // The type of destination stone liths must match the type of the source stone liths.
-    for ( const int32_t teleportIndex : _allTeleports.at( entranceObjectPart->icnIndex ) ) {
+    for ( const int32_t teleportIndex : network->second ) {
         const Maps::Tile & teleportTile = getTile( teleportIndex );
 
         if ( teleportIndex == index || teleportTile.getMainObjectType() != MP2::OBJ_STONE_LITHS || teleportTile.isWater() != entranceTile.isWater() ) {
@@ -1193,6 +1263,15 @@ void World::updatePassabilities()
 
 void World::PostLoad( const bool setTilePassabilities, const bool updateUidCounterToMaximum )
 {
+    // Preserve provenance of explicitly assigned content in older maps/saves.
+    for ( auto & tile : vec_tiles ) {
+        const auto object = tile.getMainObjectType( false );
+        if ( ( object == MP2::OBJ_SHRINE_FIRST_CIRCLE || object == MP2::OBJ_SHRINE_SECOND_CIRCLE || object == MP2::OBJ_SHRINE_THIRD_CIRCLE
+               || object == MP2::OBJ_WITCHS_HUT )
+             && tile.metadata()[0] != Spell::NONE && tile.metadata()[1] == 0 ) {
+            Maps::setInitialObjectInfo( tile );
+        }
+    }
     if ( setTilePassabilities ) {
         updatePassabilities();
     }
@@ -1447,8 +1526,12 @@ IStreamBase & operator>>( IStreamBase & stream, MapObjects & objs )
 
 OStreamBase & operator<<( OStreamBase & stream, const World & w )
 {
-    return stream << w.width << w.height << w.vec_tiles << w.vec_heroes << w.vec_castles << w.vec_kingdoms << w._customRumors << w.vec_eventsday << w.map_captureobj
-                  << w._ultimateArtifact << w._day << w._week << w._month << w.heroIdAsWinCondition << w.heroIdAsLossCondition << w.map_objects << w._seed;
+    stream << w.width << w.height << w.vec_tiles << w.vec_heroes << w.vec_castles << w.vec_kingdoms << w._customRumors << w.vec_eventsday << w.map_captureobj
+           << w._ultimateArtifact << w._day << w._week << w._month << w.heroIdAsWinCondition << w.heroIdAsLossCondition << w.map_objects << w._seed;
+    if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+        stream << w._hasWaterTravel << w._hasPenalizedTerrain;
+    }
+    return stream;
 }
 
 IStreamBase & operator>>( IStreamBase & stream, World & w )
@@ -1508,6 +1591,12 @@ IStreamBase & operator>>( IStreamBase & stream, World & w )
     }
 
     stream >> w.map_objects >> w._seed;
+    if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+        stream >> w._hasWaterTravel >> w._hasPenalizedTerrain;
+    }
+    else {
+        w._initializeTravelRules();
+    }
 
     w.PostLoad( false, true );
 

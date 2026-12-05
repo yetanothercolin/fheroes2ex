@@ -29,7 +29,7 @@
 
 namespace ProfitConditions
 {
-    Funds FromBuilding( uint32_t building, int race );
+    Funds FromBuilding( uint32_t building, int race, bool gildedStatue = false );
     Funds FromArtifact( int );
     Funds FromMine( int );
 }

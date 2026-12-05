@@ -23,6 +23,7 @@
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <utility>
@@ -197,8 +198,13 @@ namespace AI
 
         static Skill::Secondary pickSecondarySkill( const Heroes & hero, const Skill::Secondary & left, const Skill::Secondary & right );
 
+        double knownEnemyHeroStrength( const Heroes & observer ) const;
+
     private:
+        friend struct PlannerRecruitmentTestAccess;
+        friend struct PlannerArmyTransferTestAccess;
         Planner() = default;
+        bool needsEmergencyCastleRecruitment( const Castle & castle ) const;
 
         void CastleTurn( Castle & castle, const bool defensiveStrategy );
 
@@ -267,6 +273,8 @@ namespace AI
         std::unordered_map<int32_t, MP2::MapObjectType> _mapActionObjects;
         std::unordered_map<int32_t, PriorityTask> _priorityTargets;
         std::unordered_map<int32_t, EnemyArmy> _enemyArmies;
+        std::optional<PlayerColor> _armyKnowledgeColor;
+        std::unordered_map<int32_t, std::set<int32_t>> _imminentCastleThreats;
 
         // Strength of the armies guarding the tiles (neutral monsters, guardians of dwellings, and so on) is constant for AI
         // during the same turn, but its calculation is a heavy operation, so it needs to be cached to speed up estimations.

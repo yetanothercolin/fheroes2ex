@@ -205,7 +205,7 @@ public:
         SAVEMP = 0x00000200,
         SLEEPER = 0x00000400,
 
-        // UNUSED = 0x00000800,
+        CLAIRVOYANCE = 0x00000800,
 
         // Hero has non-standard properties that were set using the map editor
         CUSTOM = 0x00001000,
@@ -319,6 +319,8 @@ public:
     Maps::Map_Format::HeroMetadata getHeroMetadata() const;
 
     int GetRace() const override;
+    const fheroes2ex::HeroClass * getHeroClass() const override;
+    void resetClassDefaults();
     const std::string & GetName() const override;
     PlayerColor GetColor() const override;
     int GetType() const override;
@@ -438,6 +440,9 @@ public:
     // Returns the maximum number of hero movement points, depending on the specified surface type (water or land)
     uint32_t GetMaxMovePoints( const bool onWater ) const;
 
+    // Returns the land movement allowance for an army with the specified slowest speed.
+    uint32_t getMaxLandMovePoints( uint32_t slowestArmySpeed ) const;
+
     // Returns the movement points for the current turn.
     uint32_t GetMovePoints() const
     {
@@ -487,7 +492,7 @@ public:
     uint32_t GetMobilityIndexSprite() const;
 
     int OpenDialog( const bool readonly, const bool fade, const bool disableDismiss, const bool disableSwitch, const bool renderBackgroundDialog, const bool isEditor,
-                    const fheroes2::SupportedLanguage language );
+                    const fheroes2::SupportedLanguage language, const Castle * recruitmentCastle = nullptr );
     void MeetingDialog( Heroes & );
 
     bool Recruit( const PlayerColor col, const fheroes2::Point & pt );
@@ -622,11 +627,19 @@ public:
 
     void Scout( const int tileIndex ) const;
     int32_t GetScoutingDistance() const;
+    int getEffectiveSecondarySkillLevel( int skill ) const override;
 
     // Returns the area in map tiles around hero's position in his scout range.
     fheroes2::Rect GetScoutRoi() const;
 
     static uint32_t GetVisionsDistance();
+
+    bool hasClairvoyance() const;
+
+    // Applies the turn-long effect and immediately reveals the additional sight range.
+    void applyClairvoyance();
+
+    std::string getNeutralArmyIntentions( const Maps::Tile & tile ) const;
 
     bool isShipMaster() const
     {

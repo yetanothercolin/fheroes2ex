@@ -24,6 +24,7 @@
 #include "battle_arena.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -32,6 +33,7 @@
 #include <map>
 #include <numeric>
 #include <ostream>
+#include <set>
 #include <type_traits>
 
 #include "ai_battle.h"
@@ -54,6 +56,7 @@
 #include "heroes_base.h"
 #include "icn.h"
 #include "localevent.h"
+#include "scenario_rules.h"
 #include "logging.h"
 #include "maps.h"
 #include "maps_tiles.h"
@@ -343,7 +346,8 @@ bool Battle::Arena::isAnyTowerPresent()
     return std::any_of( arena->_towers.begin(), arena->_towers.end(), []( const auto & twr ) { return twr && twr->isValid(); } );
 }
 
-Battle::Arena::Arena( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const bool isShowInterface, Rand::PCG32 & randomGenerator )
+Battle::Arena::Arena( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const bool isShowInterface, Rand::PCG32 & randomGenerator,
+                      const bool announceOpeningLearning )
     : castle( world.getCastleEntrance( Maps::GetPoint( tileIndex ) ) )
     , _isTown( castle != nullptr )
     , _randomGenerator( randomGenerator )
@@ -449,6 +453,35 @@ Battle::Arena::Arena( Army & attackingArmy, Army & defendingArmy, const int32_t 
             }
         }
     }
+    HeroBase * attacker = getAttackingArmyCommander();
+    HeroBase * defender = getDefendingArmyCommander();
+    if ( attacker && defender ) {
+        const std::array<SpellStorage, 2> originalBooks{ attacker->getMagicBookSpells(), defender->getMagicBookSpells() };
+        _openingLearnedSpells[0] = learnSpellsAtBattleStart( *attacker, *defender, _randomGenerator );
+        _openingLearnedSpells[1] = learnSpellsAtBattleStart( *defender, *attacker, _randomGenerator );
+        const std::array<HeroBase *, 2> heroes{ attacker, defender };
+        for ( size_t side = 0; side < heroes.size(); ++side ) {
+            for ( const Spell & spell : heroes[side]->getMagicBookSpells() ) {
+                if ( !originalBooks[side].isPresentSpell( spell ) ) _openingAddedSpells[side].Append( spell );
+            }
+        }
+        if ( announceOpeningLearning && attacker->isControlHuman() ) {
+            showDivinationLearningDialog( *attacker, _openingLearnedSpells[0] );
+        }
+        if ( announceOpeningLearning && defender->isControlHuman() ) {
+            showDivinationLearningDialog( *defender, _openingLearnedSpells[1] );
+        }
+    }
+}
+
+void Battle::Arena::undoOpeningSpellLearning()
+{
+    const std::array<HeroBase *, 2> heroes{ getAttackingArmyCommander(), getDefendingArmyCommander() };
+    for ( size_t side = 0; side < heroes.size(); ++side ) {
+        if ( heroes[side] ) for ( const auto & spell : _openingAddedSpells[side] ) heroes[side]->removeSpellFromBook( spell );
+        _openingLearnedSpells[side].clear();
+        _openingAddedSpells[side].clear();
+    }
 }
 
 Battle::Arena::~Arena()
@@ -549,6 +582,109 @@ bool Battle::Arena::BattleValid() const
     return _attackingArmy->isValid() && _defendingArmy->isValid() && 0 == _battleResult.attacker && 0 == _battleResult.defender;
 }
 
+void Battle::Arena::applyOpeningUnitBuffs()
+{
+    if ( _openingUnitBuffsApplied ) {
+        return;
+    }
+    _openingUnitBuffsApplied = true;
+    std::map<int, TargetsInfo> artifactSpells;
+    const std::pair<int, uint32_t> artifactEffects[] = { { Spell::DRAGONSLAYER, SP_DRAGONSLAYER }, { Spell::STONESKIN, SP_STONESKIN }, { Spell::SHIELD, SP_SHIELD } };
+    for ( Force * force : { _attackingArmy.get(), _defendingArmy.get() } ) {
+        for ( Unit * unit : *force ) {
+            if ( !unit->isValid() ) {
+                continue;
+            }
+            uint32_t before = 0;
+            for ( const auto & [spell, mode] : artifactEffects ) {
+                if ( unit->Modes( mode ) ) {
+                    before |= mode;
+                }
+            }
+            unit->applyArtifactBattleBonuses();
+            for ( const auto & [spell, mode] : artifactEffects ) {
+                if ( unit->Modes( mode ) && !( before & mode ) ) {
+                    artifactSpells[spell].emplace_back( unit );
+                }
+            }
+        }
+    }
+    if ( _interface ) {
+        for ( const auto & [spell, recipients] : artifactSpells ) {
+            _interface->redrawAutomaticSpell( spell, recipients );
+        }
+    }
+    TargetsInfo targets;
+    std::map<int, TargetsInfo> openingSpells;
+    std::map<int, std::set<uint32_t>> spellRecipients;
+    std::set<uint32_t> affected;
+    std::set<std::string> names;
+    for ( Force * force : { _attackingArmy.get(), _defendingArmy.get() } ) {
+        const HeroBase * hero = force->GetCommander();
+        const bool heroInitiatedBattle = force == _attackingArmy.get() && hero && hero->isHeroes();
+        for ( const Unit * source : *force ) {
+            const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( source->GetID() );
+            if ( !source->isValid() || !patch || !patch->openingBuff ) {
+                continue;
+            }
+            const auto & buff = *patch->openingBuff;
+            if ( buff.attackingHeroOnly && !heroInitiatedBattle ) {
+                continue;
+            }
+            for ( Unit * target : *force ) {
+                if ( !target->isValid() || ( buff.selfOnly ? target != source : buff.targets.count( target->GetID() ) == 0 ) ) {
+                    continue;
+                }
+                bool applied = false;
+                for ( const int spell : buff.spells ) {
+                    if ( !target->applyOpeningBuff( spell, buff.duration ) ) {
+                        continue;
+                    }
+                    applied = true;
+                    if ( !buff.moraleAnimation && spellRecipients[spell].insert( target->GetUID() ).second ) {
+                        openingSpells[spell].emplace_back( target );
+                    }
+                }
+                if ( applied && buff.moraleAnimation ) {
+                    if ( affected.insert( target->GetUID() ).second ) {
+                        targets.emplace_back( target );
+                    }
+                    names.insert( buff.name );
+                }
+            }
+        }
+    }
+    if ( _interface ) {
+        for ( const auto & [spell, recipients] : openingSpells ) {
+            _interface->redrawAutomaticSpell( spell, recipients );
+        }
+    }
+    if ( _interface && !targets.empty() ) {
+        std::string message;
+        for ( const auto & name : names ) {
+            if ( !message.empty() ) {
+                message += " / ";
+            }
+            message += name;
+        }
+        _interface->redrawOpeningBuffs( targets, message );
+    }
+    bool frozen = false;
+    for ( Force * force : { _attackingArmy.get(), _defendingArmy.get() } ) {
+        const auto * hero = force->GetCommander();
+        if ( !hero || !hero->hasArtifact( Artifact::SWORD_OF_FROST ) ) continue;
+        Force & opponent = force == _attackingArmy.get() ? *_defendingArmy : *_attackingArmy;
+        const auto * enemy = opponent.GetCommander();
+        if ( enemy && enemy->hasArtifact( Artifact::ARMAGEDDONS_BLADE ) ) continue;
+        for ( Unit * unit : opponent ) {
+            if ( !unit->isValid() || unit->Modes( CAP_TOWER ) ) continue;
+            unit->applySwordOfFrost();
+            frozen = true;
+        }
+    }
+    if ( frozen && _interface ) _interface->redrawSwordOfFrost();
+}
+
 void Battle::Arena::Turns()
 {
     ++_turnNumber;
@@ -561,6 +697,11 @@ void Battle::Arena::Turns()
 
     _attackingArmy->NewTurn();
     _defendingArmy->NewTurn();
+    board.removeDeadUnits();
+    if ( _turnNumber == 1 ) {
+        // Opening effects start after the first duration tick, preserving their full configured duration.
+        applyOpeningUnitBuffs();
+    }
 
     // History of unit order on the current turn
     Units orderHistory;
@@ -692,7 +833,7 @@ void Battle::Arena::TowerAction( const Tower & twr )
     for ( const Cell & cell : board ) {
         const Unit * unit = cell.GetUnit();
 
-        if ( unit == nullptr || unit->GetColor() == twr.GetColor() || ( unit->isWide() && unit->GetTailIndex() == cell.GetIndex() ) ) {
+        if ( unit == nullptr || unit->isSuspended() || unit->GetColor() == twr.GetColor() || ( unit->isWide() && unit->GetTailIndex() == cell.GetIndex() ) ) {
             continue;
         }
 
@@ -798,6 +939,17 @@ HeroBase * Battle::Arena::getDefendingArmyCommander() const
     return _defendingArmy->GetCommander();
 }
 
+uint32_t Battle::Arena::getSpellCostReduction( const HeroBase & commander ) const
+{
+    if ( _attackingArmy && _attackingArmy->GetCommander() == &commander ) {
+        return _attackingArmy->getSpellCostReduction();
+    }
+    if ( _defendingArmy && _defendingArmy->GetCommander() == &commander ) {
+        return _defendingArmy->getSpellCostReduction();
+    }
+    return 0;
+}
+
 PlayerColor Battle::Arena::getAttackingArmyColor() const
 {
     return _attackingArmy->GetColor();
@@ -868,32 +1020,37 @@ const SpellStorage & Battle::Arena::GetUsedSpells() const
     return _usedSpells;
 }
 
-int32_t Battle::Arena::GetFreePositionNearHero( const PlayerColor heroColor ) const
+Battle::Indexes Battle::Arena::getFreeSummonPositions( const PlayerColor color ) const
 {
-    std::vector<int> cellIds;
-    if ( _attackingArmy->GetColor() == heroColor ) {
-        cellIds = { 11, 22, 33 };
-    }
-    else if ( _defendingArmy->GetColor() == heroColor ) {
-        cellIds = { 21, 32, 43 };
-    }
-    else {
-        // Some third color?
-        return -1;
+    if ( color != _attackingArmy->GetColor() && color != _defendingArmy->GetColor() ) {
+        return {};
     }
 
-    assert( !cellIds.empty() );
+    Indexes positions = color == _attackingArmy->GetColor() ? Indexes{ 11, 22, 33 } : Indexes{ 21, 32, 43 };
+    positions.erase( std::remove_if( positions.begin(), positions.end(), [this]( const int32_t index ) { return !board[index].isPassable( true ); } ),
+                     positions.end() );
+    return positions;
+}
 
-    for ( const int cellId : cellIds ) {
-        if ( board[cellId].isPassable( true ) ) {
-            // TODO: remove this temporary assertion
-            assert( board[cellId].GetUnit() == nullptr );
+int32_t Battle::Arena::GetFreePositionNearHero( const PlayerColor color ) const
+{
+    const Indexes positions = getFreeSummonPositions( color );
+    return positions.empty() ? -1 : positions.front();
+}
 
-            return cellId;
-        }
+size_t Battle::Arena::getPhantomSummonCount( const Spell & spell, const PlayerColor color ) const
+{
+    constexpr size_t limit = 3;
+    const auto & force = getForce( color );
+    const size_t active = std::count_if( force.begin(), force.end(), []( const Unit * unit ) {
+        return unit->isValid() && unit->GetID() == Monster::PHANTOM_ARCHER;
+    } );
+    if ( active >= limit ) {
+        return 0;
     }
 
-    return -1;
+    const size_t requested = spell == Spell::PHANTOMARCHERS ? limit : 1;
+    return std::min( { requested, limit - active, getFreeSummonPositions( color ).size() } );
 }
 
 bool Battle::Arena::CanSurrenderOpponent( PlayerColor color ) const
@@ -909,8 +1066,10 @@ bool Battle::Arena::CanRetreatOpponent( const PlayerColor color ) const
     return hero && hero->isHeroes() && ( color == _attackingArmy->GetColor() || hero->inCastle() == nullptr );
 }
 
-bool Battle::Arena::isSpellcastDisabled() const
+bool Battle::Arena::isSpellcastDisabled( const HeroBase * caster ) const
 {
+    if ( !caster && _currentUnit ) caster = GetCurrentCommander();
+    if ( caster && caster->hasArtifact( Artifact::ARMAGEDDONS_BLADE ) ) return false;
     const HeroBase * attackingHero = _attackingArmy->GetCommander();
     if ( attackingHero != nullptr && attackingHero->GetBagArtifacts().isArtifactBonusPresent( fheroes2::ArtifactBonusType::DISABLE_ALL_SPELL_COMBAT_CASTING ) ) {
         return true;
@@ -921,6 +1080,11 @@ bool Battle::Arena::isSpellcastDisabled() const
         return true;
     }
 
+    if ( caster ) {
+        const HeroBase * opponent = getEnemyCommander( caster->GetColor() );
+        if ( opponent && opponent->hasArtifact( Artifact::SPHERE_SUPPRESSION ) ) return true;
+    }
+
     return false;
 }
 
@@ -928,7 +1092,7 @@ bool Battle::Arena::isDisableCastSpell( const Spell & spell, std::string * msg /
 {
     if ( isSpellcastDisabled() ) {
         if ( msg ) {
-            *msg = _( "The Sphere of Negation artifact is in effect for this battle, disabling all combat spells." );
+            *msg = _( "The Sphere of Negation or the enemy's Sphere of Suppression blocks your combat spells." );
         }
         return true;
     }
@@ -966,14 +1130,31 @@ bool Battle::Arena::isDisableCastSpell( const Spell & spell, std::string * msg /
         return false;
     }
 
+    if ( spell.isPhantomSummon() ) {
+        if ( getPhantomSummonCount( spell, GetCurrentColor() ) == 0 ) {
+            if ( msg ) {
+                *msg = _( "There is no room for another Phantom Archer stack." );
+            }
+            return true;
+        }
+        return false;
+    }
+
     if ( spell.isSummon() ) {
         const Monster mons( spell );
-        assert( mons.isValid() && mons.isElemental() );
+        assert( mons.isValid() && ( mons.isElemental() || spell == Spell::SUMMONGENIES || spell == Spell::SUMMONGENIE ) );
 
-        const Unit * elem = GetCurrentForce().FindMode( CAP_SUMMONELEM );
-        if ( elem && elem->GetID() != mons.GetID() ) {
+        if ( spell == Spell::SUMMONGENIE && ( _solmyrSummonedColors & commander->GetColor() ) ) {
+            if ( msg ) *msg = _( "Solmyr may only be summoned once per battle." );
+            return true;
+        }
+        const auto & force = GetCurrentForce();
+        const auto existing = std::find_if( force.begin(), force.end(), []( const Unit * unit ) {
+            return unit->Modes( CAP_SUMMONELEM ) && !unit->isSolmyr() && !unit->hasMagicArrows();
+        } );
+        if ( spell != Spell::SUMMONGENIE && existing != force.end() && ( *existing )->GetID() != mons.GetID() ) {
             if ( msg ) {
-                *msg = _( "You may only summon one type of elemental per combat." );
+                *msg = _( "You can summon only one ordinary creature type per battle." );
             }
             return true;
         }
@@ -1305,11 +1486,11 @@ std::vector<Battle::CastleDefenseStructure> Battle::Arena::getEarthQuakeSpellTar
              CastleDefenseStructure::BOTTOM_BRIDGE_TOWER };
 }
 
-std::pair<uint32_t, uint32_t> Battle::Arena::getEarthquakeDamageRange( const HeroBase * commander )
+std::pair<uint32_t, uint32_t> Battle::Arena::getEarthquakeDamageRange( const HeroBase * commander, const uint32_t power )
 {
-    assert( commander != nullptr );
+    assert( commander != nullptr || power > 0 );
 
-    const int spellPower = commander->GetPower();
+    const uint32_t spellPower = power > 0 ? power : commander->GetPower();
     if ( ( spellPower > 0 ) && ( spellPower < 3 ) ) {
         return { 0, 1 };
     }
@@ -1342,61 +1523,92 @@ const HeroBase * Battle::Arena::GetCurrentCommander() const
     return getCommander( GetCurrentColor() );
 }
 
-Battle::Unit * Battle::Arena::CreateElemental( const Spell & spell )
+Battle::Unit * Battle::Arena::summonCreatures( const Spell & spell, const HeroBase & commander )
 {
-    // TODO: this assertion is here to thoroughly check all the complex limitations of the Summon Elemental spell
-    assert( !isDisableCastSpell( spell ) );
+    if ( isSpellcastDisabled( &commander ) ) {
+        return nullptr;
+    }
+    const auto units = createSummonedCreatures( spell, commander.GetArmy(), commander.GetColor(), commander.GetPower(), &commander );
+    return units.empty() ? nullptr : units.front();
+}
 
-    const HeroBase * hero = GetCurrentCommander();
-    assert( hero != nullptr );
+std::vector<Battle::Unit *> Battle::Arena::createSummonedCreatures( const Spell & spell, const Army & army, const PlayerColor color, const uint32_t power,
+                                                    const HeroBase * hero )
+{
+    const Monster monster( spell );
+    if ( !spell.isSummon() || !monster.isValid() ) {
+        return {};
+    }
 
-    const int32_t idx = GetFreePositionNearHero( GetCurrentColor() );
-    assert( Board::isValidIndex( idx ) );
+    Force & force = getForce( color );
+    Indexes positions = getFreeSummonPositions( color );
+    if ( spell.isPhantomSummon() ) {
+        positions.resize( getPhantomSummonCount( spell, color ) );
+    }
+    else {
+        const auto existing = std::find_if( force.begin(), force.end(), []( const Unit * unit ) {
+            return unit->Modes( CAP_SUMMONELEM ) && !unit->isSolmyr() && !unit->hasMagicArrows();
+        } );
+        if ( positions.empty() || ( spell == Spell::SUMMONGENIE ? ( _solmyrSummonedColors & color ) != 0
+                                                               : existing != force.end() && ( *existing )->GetID() != monster.GetID() ) ) {
+            return {};
+        }
+        positions.resize( 1 );
+    }
 
-    const Monster mons( spell );
-    assert( mons.isValid() && mons.isElemental() && !mons.isWide() );
+    const uint32_t count = fheroes2::getSummonMonsterCount( spell, power, hero );
+    if ( count == 0 ) {
+        return {};
+    }
 
-    DEBUG_LOG( DBG_BATTLE, DBG_TRACE, mons.GetName() << ", position: " << idx )
-
-    const bool reflect = ( hero == _defendingArmy->GetCommander() );
-    const uint32_t count = fheroes2::getSummonMonsterCount( spell, hero->GetPower(), hero );
-
-    Position pos;
-    pos.Set( idx, mons.isWide(), reflect );
-
-    // An elemental could not be a wide unit
-    assert( pos.GetHead() != nullptr && pos.GetTail() == nullptr );
-
-    Unit * elem = new Unit( Troop( mons, count ), pos, reflect, _uidGenerator.GetUnique() );
-
-    elem->SetModes( CAP_SUMMONELEM );
-    elem->SetArmy( hero->GetArmy() );
-
-    GetCurrentForce().push_back( elem );
-
-    return elem;
+    std::vector<Unit *> units;
+    units.reserve( positions.size() );
+    const bool reflected = color == _defendingArmy->GetColor();
+    assert( !monster.isWide() );
+    for ( const int32_t index : positions ) {
+        Position pos;
+        pos.Set( index, false, reflected );
+        Unit * unit = new Unit( Troop( monster, count ), pos, reflected, _uidGenerator.GetUnique() );
+        unit->SetModes( CAP_SUMMONELEM );
+        unit->SetArmy( army );
+        if ( spell == Spell::SUMMONGENIE ) {
+            unit->initializeSolmyr( power );
+            _solmyrSummonedColors |= color;
+        }
+        if ( _turnNumber >= 1 && _turnNumber <= 10 ) {
+            unit->applyArtifactBattleBonuses( 11 - _turnNumber );
+        }
+        force.push_back( unit );
+        units.push_back( unit );
+    }
+    return units;
 }
 
 Battle::Unit * Battle::Arena::CreateMirrorImage( Unit & unit )
 {
+    if ( unit.hasMagicArrows() ) {
+        return nullptr;
+    }
+
     Unit * mirrorUnit = new Unit( unit, {}, unit.isReflect(), _uidGenerator.GetUnique() );
 
     mirrorUnit->SetArmy( *unit.GetArmy() );
     mirrorUnit->SetMirror( &unit );
     mirrorUnit->SetModes( CAP_MIRRORIMAGE );
+    if ( unit.isDisjoined() ) mirrorUnit->applyDisjunction();
+    if ( unit.isFrostbitten() ) mirrorUnit->applySwordOfFrost( unit.GetAffectedDuration( FROZEN ) );
 
     unit.SetMirror( mirrorUnit );
     unit.SetModes( CAP_MIRROROWNER );
 
-    GetCurrentForce().push_back( mirrorUnit );
+    getForce( unit.GetArmyColor() ).push_back( mirrorUnit );
 
     return mirrorUnit;
 }
 
 bool Battle::Arena::IsShootingPenalty( const Unit & attacker, const Unit & defender ) const
 {
-    // no castle - no castle walls, penalty does not apply
-    if ( castle == nullptr ) {
+    if ( castle == nullptr || attacker.hasMagicArrows() ) {
         return false;
     }
 
@@ -1412,7 +1624,7 @@ bool Battle::Arena::IsShootingPenalty( const Unit & attacker, const Unit & defen
             return false;
 
         // archery skill
-        if ( hero->GetLevelSkill( Skill::Secondary::ARCHERY ) != Skill::Level::NONE )
+        if ( hero->getEffectiveSecondarySkillLevel( Skill::Secondary::ARCHERY ) != Skill::Level::NONE )
             return false;
     }
 

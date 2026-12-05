@@ -33,6 +33,7 @@
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
 #include "game_delays.h"
+#include "game_hotkeys.h"
 #include "icn.h"
 #include "image.h"
 #include "localevent.h"
@@ -569,6 +570,11 @@ int Dialog::ArmySplitTroop( const int32_t freeSlots, const int32_t redistributeM
         if ( const auto value = fheroes2::processIntegerValueTyping( redistributeMin, redistributeMax, typedValueBuf ); value ) {
             valueSelectionElement.setValue( *value );
 
+            needRedraw = true;
+        }
+        else if ( Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_MAX_MIN ) ) {
+            valueSelectionElement.setValue( valueSelectionElement.getValue() == redistributeMax ? redistributeMin : redistributeMax );
+            typedValueBuf.clear();
             needRedraw = true;
         }
         else if ( buttonMax.isVisible() && le.MouseClickLeft( buttonMax.area() ) ) {

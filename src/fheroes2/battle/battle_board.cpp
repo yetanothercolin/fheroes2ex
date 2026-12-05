@@ -196,7 +196,7 @@ std::vector<Battle::Unit *> Battle::Board::GetNearestTroops( const Unit * startU
 
     for ( Cell & cell : *this ) {
         Unit * cellUnit = cell.GetUnit();
-        if ( cellUnit == nullptr || startUnit == cellUnit || cell.GetIndex() != cellUnit->GetHeadIndex() ) {
+        if ( cellUnit == nullptr || cellUnit->isSuspended() || startUnit == cellUnit || cell.GetIndex() != cellUnit->GetHeadIndex() ) {
             continue;
         }
 
@@ -992,8 +992,8 @@ bool Battle::Board::CanAttackFromCell( const Unit & unit, const int32_t from )
         return true;
     }
 
-    // The moat doesn't stop flying units
-    if ( unit.isFlying() ) {
+    // Flying units and troops protected by an artifact ignore the moat's movement restriction
+    if ( unit.isFlying() || unit.isIgnoringMoat() ) {
         return true;
     }
 
@@ -1008,6 +1008,10 @@ bool Battle::Board::CanAttackFromCell( const Unit & unit, const int32_t from )
 
 bool Battle::Board::CanAttackTargetFromPosition( const Unit & attacker, const Unit & target, const int32_t dst )
 {
+    if ( target.isSuspended() ) {
+        return false;
+    }
+
     // Get the actual position of the attacker before attacking
     const Position pos = Position::GetReachable( attacker, dst );
 

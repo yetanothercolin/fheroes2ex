@@ -56,6 +56,7 @@
 #include "game_hotkeys.h"
 #include "ground.h"
 #include "heroes_base.h"
+#include "image_palette.h"
 #include "interface_list.h"
 #include "localevent.h"
 #include "logging.h"
@@ -74,6 +75,7 @@
 #include "rand.h"
 #include "settings.h"
 #include "spell_book.h"
+#include "scenario_rules.h"
 #include "timing.h"
 #include "tools.h"
 #include "translations.h"
@@ -88,6 +90,19 @@ class Kingdom;
 
 namespace
 {
+    bool isAlternateBattleActionHeld( const bool forceEnabled = false )
+    {
+        if ( !forceEnabled && !fheroes2ex::ScenarioRules::get().alternateBattleActions() ) {
+            return false;
+        }
+        const auto key = Game::getHotKeyForEvent( Game::HotKeyEvent::BATTLE_ALTERNATE_ACTION );
+        if ( key == fheroes2::Key::KEY_LEFT_SHIFT || key == fheroes2::Key::KEY_RIGHT_SHIFT ) {
+            // Use the current modifier state: a missed key-up must not leave alternate targeting active.
+            return ( LocalEvent::getCurrentKeyModifiers() & fheroes2::KeyModifier::KEY_MODIFIER_SHIFT ) != 0;
+        }
+        return Game::HotKeyHoldEvent( Game::HotKeyEvent::BATTLE_ALTERNATE_ACTION );
+    }
+
     constexpr int32_t cellYOffset = -9;
 
     constexpr int32_t turnOrderMonsterIconSize = 43; // in both directions.
@@ -556,6 +571,12 @@ namespace
             return Cursor::SP_CURSE;
         case Spell::CURE:
             return Cursor::SP_CURE;
+        case Spell::REGENERATION:
+            return Cursor::SP_REGENERATION;
+        case Spell::DOOM:
+            return Cursor::SP_DOOM;
+        case Spell::BANISH:
+            return Cursor::SP_BANISH;
         case Spell::BLESS:
             return Cursor::SP_BLESS;
         case Spell::FIREBALL:
@@ -573,16 +594,24 @@ namespace
         case Spell::ARMAGEDDON:
             return Cursor::SP_ARMAGEDDON;
         case Spell::ANTIMAGIC:
+        case Spell::RESISTFIRE:
+        case Spell::RESISTWATER:
+        case Spell::RESISTAIR:
+        case Spell::RESISTEARTH:
             return Cursor::SP_ANTIMAGIC;
         case Spell::BERSERKER:
             return Cursor::SP_BERSERKER;
         case Spell::PARALYZE:
             return Cursor::SP_PARALYZE;
+        case Spell::PETRIFY:
+            return Cursor::SP_PETRIFY;
         case Spell::BLIND:
             return Cursor::SP_BLIND;
 
         case Spell::LIGHTNINGBOLT:
             return Cursor::SP_LIGHTNINGBOLT;
+        case Spell::IMPLOSION:
+            return Cursor::SP_IMPLOSION;
         case Spell::CHAINLIGHTNING:
             return Cursor::SP_CHAINLIGHTNING;
         case Spell::ELEMENTALSTORM:
@@ -616,6 +645,8 @@ namespace
             return Cursor::SP_DRAGONSLAYER;
         case Spell::EARTHQUAKE:
             return Cursor::SP_EARTHQUAKE;
+        case Spell::DISJUNCTION:
+            return Cursor::SP_DISJUNCTION;
         case Spell::DISRUPTINGRAY:
             return Cursor::SP_DISRUPTINGRAY;
         case Spell::COLDRING:
@@ -752,6 +783,90 @@ namespace
     bool isHeroCastDown( const int32_t cellindex, const bool isLeftOpponent )
     {
         return isLeftOpponent ? ( ( cellindex % 11 ) < cellindex / 11 - 2 ) : ( ( 10 - ( cellindex % 11 ) ) < cellindex / 11 - 2 );
+    }
+
+    Battle::AttackDirection getMeleeActionDirection( const Battle::Unit & unit, const Battle::Cell & cell,
+                                                    const fheroes2::Point & mousePosition, const bool protect = false )
+    {
+        using Battle::AttackDirection;
+        using Battle::Board;
+        using Battle::Cell;
+        using Battle::CellDirection;
+        using Battle::Position;
+        // Use the same reachable directions and cursor sectors for melee attacks and Protect.
+        std::set<AttackDirection> availableAttackDirections;
+
+        for ( const CellDirection direction : { CellDirection::BOTTOM_RIGHT, CellDirection::BOTTOM_LEFT, CellDirection::RIGHT, CellDirection::TOP_RIGHT,
+                                                CellDirection::TOP_LEFT, CellDirection::LEFT } ) {
+            if ( Board::isValidDirection( cell.GetIndex(), direction )
+                 && ( protect ? Position::GetReachable( unit, Board::GetIndexDirection( cell.GetIndex(), direction ) ).isValidForUnit( unit )
+                              : Board::CanAttackFromCell( unit, Board::GetIndexDirection( cell.GetIndex(), direction ) ) ) ) {
+                availableAttackDirections.emplace( asAttackDirection( direction ) );
+            }
+        }
+
+        // Wide monsters can also attack from the top and bottom.
+        if ( unit.isWide() ) {
+            const auto checkTopBottom = [&unit, &cell]( const CellDirection topOrBottomDirection, const CellDirection leftDirection, const CellDirection rightDirection ) {
+                const int32_t dst = Board::GetIndexDirection( cell.GetIndex(), topOrBottomDirection );
+                if ( !Board::isValidDirection( cell.GetIndex(), leftDirection ) || !Board::isValidDirection( cell.GetIndex(), rightDirection ) ) {
+                    return false;
+                }
+                const Position position = Position::GetReachable( unit, dst );
+                const Cell * head = position.GetHead();
+                // Position must be both reachable and not "fixed" to be a tail attack. Tail attacks are covered above.
+                return head != nullptr && head->GetIndex() == dst;
+            };
+
+            // The attack from the top is performed from the head cell of the wide attacking unit in the direction of "back and down".
+            const CellDirection topDirection = unit.isReflect() ? CellDirection::TOP_LEFT : CellDirection::TOP_RIGHT;
+            if ( checkTopBottom( topDirection, CellDirection::TOP_LEFT, CellDirection::TOP_RIGHT ) ) {
+                availableAttackDirections.emplace( AttackDirection::TOP );
+            }
+
+            // The attack from the bottom is performed from the head cell of the wide attacking unit in the direction of "back and up".
+            const CellDirection bottomDirection = unit.isReflect() ? CellDirection::BOTTOM_LEFT : CellDirection::BOTTOM_RIGHT;
+            if ( checkTopBottom( bottomDirection, CellDirection::BOTTOM_LEFT, CellDirection::BOTTOM_RIGHT ) ) {
+                availableAttackDirections.emplace( AttackDirection::BOTTOM );
+            }
+        }
+
+        if ( !availableAttackDirections.empty() ) {
+            AttackDirection currentDirection = cell.GetTriangleDirection( mousePosition );
+            if ( currentDirection == AttackDirection::UNKNOWN ) {
+                // This could happen when another window has popped up and the user moved the mouse.
+                currentDirection = AttackDirection::CENTER;
+            }
+
+            if ( availableAttackDirections.count( currentDirection ) == 0 ) {
+                // This direction is not valid. Find the nearest one.
+                if ( availableAttackDirections.size() == 1 ) {
+                    currentDirection = *availableAttackDirections.begin();
+                }
+                else {
+                    // First search clockwise.
+                    AttackDirection clockWiseDirection = currentDirection;
+                    AttackDirection antiClockWiseDirection = currentDirection;
+
+                    while ( true ) {
+                        ++clockWiseDirection;
+                        if ( availableAttackDirections.count( clockWiseDirection ) > 0 ) {
+                            currentDirection = clockWiseDirection;
+                            break;
+                        }
+
+                        --antiClockWiseDirection;
+                        if ( availableAttackDirections.count( antiClockWiseDirection ) > 0 ) {
+                            currentDirection = antiClockWiseDirection;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            return currentDirection;
+        }
+        return AttackDirection::UNKNOWN;
     }
 
     Battle::Position calculateAttackPosition( const Battle::Unit & unit, const int32_t attackedCellIndex, const Battle::AttackDirection attackDir )
@@ -1545,6 +1660,14 @@ fheroes2::Point Battle::Interface::getRelativeMouseCursorPos() const
     return LocalEvent::Get().getMouseCursorPos() - _interfacePosition.getPosition();
 }
 
+void Battle::Interface::showRevivalStatus( const Unit & troop, const uint32_t revived )
+{
+    std::string message = _n( "1 %{unit} is revived.", "%{count} %{unit} are revived.", revived );
+    StringReplace( message, "%{count}", revived );
+    StringReplaceWithLowercase( message, "%{unit}", troop.GetPluralName( revived ) );
+    setStatus( message, true );
+}
+
 void Battle::Interface::setStatus( const std::string & message, const bool top )
 {
     status.setMessage( message, top );
@@ -1975,6 +2098,10 @@ void Battle::Interface::RedrawArmies()
     if ( _flyingUnit ) {
         RedrawTroopSprite( *_flyingUnit );
     }
+    else if ( _movingUnit && _movingUnit->GetPosition().GetHead()->GetUnit() != _movingUnit ) {
+        // A suspended stack retains its hex while the walking unit passes through it.
+        RedrawTroopSprite( *_movingUnit );
+    }
 }
 
 void Battle::Interface::RedrawOpponents()
@@ -2029,16 +2156,37 @@ void Battle::Interface::RedrawTroopSprite( const Unit & unit )
 {
     const bool isCurrentMonsterAction = ( _currentUnit == &unit && _spriteInsteadCurrentUnit != nullptr );
 
-    const fheroes2::Sprite & monsterSprite = isCurrentMonsterAction ? *_spriteInsteadCurrentUnit : Assets::getImage( unit.GetMonsterSprite(), unit.GetFrame() );
+    const auto bloodlustSprite = _bloodlustSprites.find( unit.GetUID() );
+    const fheroes2::Sprite & monsterSprite = bloodlustSprite != _bloodlustSprites.end() ? bloodlustSprite->second
+                                             : isCurrentMonsterAction                   ? *_spriteInsteadCurrentUnit
+                                                                                        : Assets::getImage( unit.GetMonsterSprite(), unit.GetFrame() );
 
     fheroes2::Point drawnPosition;
 
-    if ( unit.Modes( SP_STONE | CAP_MIRRORIMAGE ) ) {
+    if ( !( unit.isSuspended() && isCurrentMonsterAction ) && ( unit.isSuspended() || unit.isFrostbitten() || unit.Modes( SP_STONE | CAP_MIRRORIMAGE ) ) ) {
         // Apply Stone or Mirror image visual effect.
         fheroes2::Sprite modifiedMonsterSprite( monsterSprite );
-        const PAL::PaletteType paletteType = unit.Modes( SP_STONE ) ? PAL::PaletteType::GRAY : PAL::PaletteType::MIRROR_IMAGE;
-
-        fheroes2::ApplyPalette( modifiedMonsterSprite, PAL::GetPalette( paletteType ) );
+        if ( unit.isSuspended() ) {
+            fheroes2::ApplyPalette( modifiedMonsterSprite, PAL::GetPalette( PAL::PaletteType::MIRROR_IMAGE ) );
+        }
+        else if ( unit.isFrostbitten() ) {
+            static const std::vector<uint8_t> ice = []() {
+                const auto palette = fheroes2::getNormalizedRGBGamePalette();
+                std::vector<uint8_t> colors( 256 );
+                for ( size_t i = 0; i < colors.size(); ++i ) {
+                    const int light = ( palette[i].r * 30 + palette[i].g * 59 + palette[i].b * 11 ) / 100;
+                    // Pale ice stays distinct from the Frost Wyrm's dark blue body palette.
+                    colors[i] = fheroes2::GetColorId( 70 + light * 3 / 5, 135 + light * 2 / 5, 190 + light / 4 );
+                }
+                colors[0] = 0;
+                return colors;
+            }();
+            fheroes2::ApplyPalette( modifiedMonsterSprite, ice );
+        }
+        else {
+            const PAL::PaletteType paletteType = unit.Modes( SP_STONE ) ? PAL::PaletteType::GRAY : PAL::PaletteType::MIRROR_IMAGE;
+            fheroes2::ApplyPalette( modifiedMonsterSprite, PAL::GetPalette( paletteType ) );
+        }
 
         drawnPosition = _drawTroopSprite( unit, modifiedMonsterSprite );
     }
@@ -2109,17 +2257,22 @@ fheroes2::Point Battle::Interface::_drawTroopSprite( const Unit & unit, const fh
         offset.y += moveY + static_cast<int32_t>( ( _movingPos.y - _flyingPos.y ) * movementProgress );
     }
 
-    if ( _drawTroopSpriteWithMoatMask( unit, troopSprite, offset, movementDelta, movementDirection ) ) {
-        return offset;
+    uint8_t alpha = unit.GetCustomAlpha();
+    if ( unit.isSuspended() && _spriteInsteadCurrentUnit != &troopSprite ) {
+        alpha /= 2;
     }
-
-    fheroes2::AlphaBlit( troopSprite, _mainSurface, offset.x, offset.y, unit.GetCustomAlpha(), unit.isReflect() );
+    else if ( unit.hasMagicArrows() ) {
+        alpha = static_cast<uint8_t>( alpha * 4 / 5 );
+    }
+    if ( !_drawTroopSpriteWithMoatMask( unit, troopSprite, offset, movementDelta, movementDirection, alpha ) ) {
+        fheroes2::AlphaBlit( troopSprite, _mainSurface, offset.x, offset.y, alpha, unit.isReflect() );
+    }
 
     return offset;
 }
 
 bool Battle::Interface::_drawTroopSpriteWithMoatMask( const Unit & unit, const fheroes2::Sprite & sprite, const fheroes2::Point & offset,
-                                                      const fheroes2::Point & movementDelta, const CellDirection movementDirection )
+                                                      const fheroes2::Point & movementDelta, const CellDirection movementDirection, const uint8_t alpha )
 {
     if ( _flyingUnit == &unit ) {
         // Flying units in motion don't interact with the moat.
@@ -2178,7 +2331,6 @@ bool Battle::Interface::_drawTroopSpriteWithMoatMask( const Unit & unit, const f
         return false;
     }
 
-    const uint8_t alpha = unit.GetCustomAlpha();
     const bool isReflect = unit.isReflect();
 
     // The mask is a rectangle which means that worst-case is it's in the middle
@@ -2205,7 +2357,6 @@ void Battle::Interface::drawHitPointsBar( fheroes2::Image & output, const fheroe
     assert( !troopCountBar.empty() );
     assert( maximumHitPoints > 0 );
     assert( remainingHitPoints > 0 );
-    assert( remainingHitPoints <= maximumHitPoints );
 
     const int32_t hitPointsBarWidth = troopCountBar.width();
     const int32_t hitPointsBarX = troopCountBarPosition.x;
@@ -2220,11 +2371,13 @@ void Battle::Interface::drawHitPointsBar( fheroes2::Image & output, const fheroe
     constexpr uint8_t outlineColor{ 117 };
 
     static const uint8_t remainingHitPointsColor = fheroes2::GetColorId( 0, 200, 0 );
+    static const uint8_t overhealedHitPointsColor = fheroes2::GetColorId( 32, 185, 219 );
     static const uint8_t missingHitPointsColor = fheroes2::GetColorId( 200, 0, 0 );
 
     fheroes2::Fill( output, hitPointsBarX, hitPointsBarY, hitPointsBarWidth, hitPointsBarHeight, outlineColor );
     fheroes2::Fill( output, hitPointsBarX + 1, hitPointsBarY + 1, innerHitPointsBarWidth, innerHitPointsBarHeight, missingHitPointsColor );
-    fheroes2::Fill( output, hitPointsBarX + 1, hitPointsBarY + 1, remainingHitPointsWidth, innerHitPointsBarHeight, remainingHitPointsColor );
+    const uint8_t fillColor = remainingHitPoints > maximumHitPoints ? overhealedHitPointsColor : remainingHitPointsColor;
+    fheroes2::Fill( output, hitPointsBarX + 1, hitPointsBarY + 1, remainingHitPointsWidth, innerHitPointsBarHeight, fillColor );
 }
 
 void Battle::Interface::RedrawTroopCount( const Unit & unit, const bool isHitPointsBarEnabled )
@@ -2288,8 +2441,11 @@ void Battle::Interface::RedrawCover()
     if ( cell && _currentUnit && Settings::Get().BattleShowMouseShadow() ) {
         std::set<const Cell *> highlightedCells;
 
-        if ( humanturn_spell.isValid() ) {
-            switch ( humanturn_spell.GetID() ) {
+        Spell targetingSpell = humanturn_spell;
+        if ( _currentUnit->canSolmyrCast() && !isAlternateBattleActionHeld( true )
+             && cursorType == getCursorForSpell( _currentUnit->getSolmyrSpell().GetID() ) ) targetingSpell = _currentUnit->getSolmyrSpell();
+        if ( targetingSpell.isValid() ) {
+            switch ( targetingSpell.GetID() ) {
             case Spell::COLDRING: {
                 for ( const int32_t around : Board::GetAroundIndexes( _currentCellIndex ) ) {
                     const Cell * nearbyCell = Board::GetCell( around );
@@ -2355,6 +2511,14 @@ void Battle::Interface::RedrawCover()
             default:
                 highlightedCells.emplace( cell );
                 break;
+            }
+        }
+        else if ( _currentUnit->getSpellcasting() && _currentUnit->getSpellcasting()->protect && cursorType == Cursor::SP_SHIELD ) {
+            highlightedCells.emplace( cell );
+            if ( const Unit * target = arena.getUnitSpellcastTarget( *_currentUnit, _currentCellIndex ) ) {
+                const Position position = getProtectPosition( *target );
+                if ( position.GetHead() ) highlightedCells.emplace( position.GetHead() );
+                if ( position.GetTail() ) highlightedCells.emplace( position.GetTail() );
             }
         }
         else if ( _currentUnit->isAbilityPresent( fheroes2::MonsterAbilityType::AREA_SHOT )
@@ -2919,6 +3083,16 @@ void Battle::Interface::RedrawKilled()
     }
 }
 
+Battle::Position Battle::Interface::getProtectPosition( const Unit & target ) const
+{
+    if ( !_currentUnit ) return {};
+    if ( _currentUnit == &target ) return _currentUnit->GetPosition();
+    const Cell * cell = Board::GetCell( _currentCellIndex );
+    if ( !cell || !target.GetPosition().contains( cell->GetIndex() ) ) return {};
+    const AttackDirection direction = getMeleeActionDirection( *_currentUnit, *cell, getRelativeMouseCursorPos(), true );
+    return direction == AttackDirection::UNKNOWN ? Position{} : calculateAttackPosition( *_currentUnit, cell->GetIndex(), direction );
+}
+
 int Battle::Interface::GetBattleCursor( std::string & statusMsg, const bool highlightUnitMomevementArea )
 {
     statusMsg.clear();
@@ -2935,7 +3109,35 @@ int Battle::Interface::GetBattleCursor( std::string & statusMsg, const bool high
             return msg;
         };
 
+        if ( !isAlternateBattleActionHeld( _currentUnit->isSolmyr() ) && arena.canSolmyrCastAt( *_currentUnit, _currentCellIndex ) ) {
+            statusMsg = "Cast " + std::string( _currentUnit->getSolmyrSpell().GetName() ) + " (" + std::to_string( _currentUnit->getSpellcastsUsed() + 1 ) + "/3)";
+            return getCursorForSpell( _currentUnit->getSolmyrSpell().GetID() );
+        }
+        if ( const Unit * target = arena.getUnitSpellcastTarget( *_currentUnit, _currentCellIndex ) ) {
+            const auto & cast = *_currentUnit->getSpellcasting();
+            if ( cast.protect ) {
+                const Position position = getProtectPosition( *target );
+                if ( !position.isValidForUnit( _currentUnit ) ) {
+                    return Cursor::WAR_NONE;
+                }
+                if ( _protectSpellcastPosition != position.GetHead()->GetIndex() ) {
+                    _protectSpellcastPosition = position.GetHead()->GetIndex();
+                    _needRedraw = true;
+                }
+            }
+            statusMsg = "Cast " + ( cast.protect ? std::string( "Protect" ) : std::string( Spell( cast.spell ).GetName() ) ) + " on " + target->GetMultiName();
+            statusMsg += cast.casts ? " (" + std::to_string( cast.casts - _currentUnit->getSpellcastsUsed() ) + " left)" : " (unlimited)";
+            return cast.protect ? Cursor::SP_SHIELD : getCursorForSpell( cast.spell );
+        }
         const Unit * unit = cell->GetUnit();
+
+        if ( unit == nullptr && arena.canShootAtCell( *_currentUnit, _currentCellIndex ) && isAlternateBattleActionHeld() ) {
+            statusMsg = _( "Fire death cloud here" );
+            statusMsg.append( " " );
+            statusMsg.append( _n( "(1 shot left)", "(%{count} shots left)", _currentUnit->GetShots() ) );
+            StringReplace( statusMsg, "%{count}", _currentUnit->GetShots() );
+            return Cursor::WAR_ARROW;
+        }
 
         if ( highlightUnitMomevementArea ) {
             _highlightUnitMovementArea = unit;
@@ -2961,20 +3163,26 @@ int Battle::Interface::GetBattleCursor( std::string & statusMsg, const bool high
             }
         }
         else {
-            if ( _currentUnit->GetCurrentColor() == unit->GetColor() ) {
+            if ( unit->isSuspended() || _currentUnit->GetCurrentColor() == unit->GetColor() ) {
                 statusMsg = formatViewInfoMsg( unit );
 
                 return Cursor::WAR_INFO;
             }
 
-            if ( _currentUnit->isArchers() && !_currentUnit->isHandFighting() ) {
+            const bool magicArrows = _currentUnit->hasMagicArrows();
+            if ( _currentUnit->isArchers() && !_currentUnit->isHandFighting() && ( magicArrows || !isAlternateBattleActionHeld() ) ) {
                 statusMsg = _( "Shoot %{monster}" );
                 statusMsg.append( " " );
                 statusMsg.append( _n( "(1 shot left)", "(%{count} shots left)", _currentUnit->GetShots() ) );
                 StringReplaceWithLowercase( statusMsg, "%{monster}", unit->GetMultiName() );
                 StringReplace( statusMsg, "%{count}", _currentUnit->GetShots() );
 
-                return arena.IsShootingPenalty( *_currentUnit, *unit ) ? Cursor::WAR_BROKENARROW : Cursor::WAR_ARROW;
+                return !magicArrows && arena.IsShootingPenalty( *_currentUnit, *unit ) ? Cursor::WAR_BROKENARROW : Cursor::WAR_ARROW;
+            }
+
+            if ( magicArrows ) {
+                statusMsg = _( "Blocked by an adjacent enemy" );
+                return Cursor::WAR_NONE;
             }
 
             // Find all possible directions where the current monster can attack.
@@ -3131,6 +3339,7 @@ void Battle::Interface::HumanTurn( const Unit & unit, Actions & actions )
 
     // Reset the cursor position to avoid forcing the cursor shadow to be drawn at the last position of the previous turn.
     _currentCellIndex = -1;
+    _protectSpellcastPosition = -1;
 
     // Reset the highlighted unit.
     _highlightUnitMovementArea = nullptr;
@@ -3177,6 +3386,12 @@ void Battle::Interface::HumanTurn( const Unit & unit, Actions & actions )
             HumanBattleTurn( unit, actions, msg );
         }
 
+        if ( unit.getSolmyrSpell().isValid() && !humanturn_spell.isValid() ) {
+            const std::string spellName = unit.getSolmyrSpell().GetName();
+            const std::string summary = "Solmyr: " + spellName + " (" + std::to_string( unit.getSpellcastsUsed() + 1 ) + "/3)";
+            if ( msg.find( "Cast " + spellName ) == 0 ) msg = summary;
+            else if ( msg.compare( 0, summary.size(), summary ) != 0 ) msg = summary + ". " + msg;
+        }
         // update status
         if ( msg != status.getMessage() ) {
             status.setMessage( msg, false );
@@ -3463,14 +3678,16 @@ void Battle::Interface::HumanBattleTurn( const Unit & unit, Actions & actions, s
 
         const Cell * cell = Board::GetCell( _currentCellIndex );
         if ( cell ) {
-            if ( CursorAttack( themes ) ) {
-                popup.setAttackInfo( _currentUnit, cell->GetUnit() );
+            if ( CursorAttack( themes ) && cell->GetUnit() ) {
+                popup.setAttackInfo( _currentUnit, cell->GetUnit(), themes == Cursor::WAR_ARROW || themes == Cursor::WAR_BROKENARROW
+                                                                                   ? AttackType::RANGED : AttackType::MELEE );
             }
             else {
                 popup.reset();
             }
 
-            boardActionIntentUpdater.setIntent( { themes, _currentCellIndex } );
+            const bool protect = themes == Cursor::SP_SHIELD && _currentUnit->getSpellcasting() && _currentUnit->getSpellcasting()->protect;
+            boardActionIntentUpdater.setIntent( { themes, _currentCellIndex, protect ? _protectSpellcastPosition : -1 } );
 
             if ( le.MouseClickLeft( battleFieldRect ) ) {
                 const bool isConfirmed = boardActionIntentUpdater.isConfirmed();
@@ -3770,6 +3987,29 @@ void Battle::Interface::MouseLeftClickBoardAction( const int themes, const Cell 
     const int32_t index = cell.GetIndex();
 
     if ( _currentUnit ) {
+        if ( !isAlternateBattleActionHeld( _currentUnit->isSolmyr() ) && arena.canSolmyrCastAt( *_currentUnit, index )
+             && themes == getCursorForSpell( _currentUnit->getSolmyrSpell().GetID() ) ) {
+            if ( isConfirmed ) {
+                actions.emplace_back( Command::SOLMYR_SPELLCAST, _currentUnit->GetUID(), index );
+                humanturn_exit = true;
+            }
+            return;
+        }
+        if ( const Unit * target = arena.getUnitSpellcastTarget( *_currentUnit, index ) ) {
+            const auto & cast = *_currentUnit->getSpellcasting();
+            if ( themes == ( cast.protect ? Cursor::SP_SHIELD : getCursorForSpell( cast.spell ) ) ) {
+                if ( isConfirmed ) {
+                    if ( cast.protect ) {
+                        const Position position = getProtectPosition( *target );
+                        if ( !position.isValidForUnit( _currentUnit ) ) return;
+                        actions.emplace_back( Command::UNIT_SPELLCAST, _currentUnit->GetUID(), target->GetUID(), position.GetHead()->GetIndex() );
+                    }
+                    else actions.emplace_back( Command::UNIT_SPELLCAST, _currentUnit->GetUID(), target->GetUID() );
+                    humanturn_exit = true;
+                }
+                return;
+            }
+        }
         switch ( themes ) {
         case Cursor::WAR_FLY:
         case Cursor::WAR_MOVE: {
@@ -3851,6 +4091,10 @@ void Battle::Interface::MouseLeftClickBoardAction( const int themes, const Cell 
 
             const Unit * unitOnCell = cell.GetUnit();
             if ( !unitOnCell ) {
+                if ( isAlternateBattleActionHeld() && arena.canShootAtCell( *_currentUnit, index ) ) {
+                    actions.emplace_back( Command::AREA_SHOT, _currentUnit->GetUID(), index );
+                    humanturn_exit = true;
+                }
                 break;
             }
 
@@ -4010,7 +4254,7 @@ void Battle::Interface::RedrawActionSkipStatus( const Unit & unit )
     setStatus( msg, true );
 }
 
-void Battle::Interface::RedrawMissileAnimation( const fheroes2::Point & startPos, const fheroes2::Point & endPos, const double angle, const uint32_t monsterID )
+void Battle::Interface::RedrawMissileAnimation( const fheroes2::Point & startPos, const fheroes2::Point & endPos, const double angle, const uint32_t monsterID, const bool dark )
 {
     LocalEvent & le = LocalEvent::Get();
 
@@ -4027,6 +4271,10 @@ void Battle::Interface::RedrawMissileAnimation( const fheroes2::Point & startPos
     else {
         missile = Assets::getImage( static_cast<int>( Monster::GetMissileICN( monsterID ) ),
                                     static_cast<uint32_t>( Bin_Info::GetMonsterInfo( monsterID ).getProjectileID( angle ) ) );
+        if ( dark ) {
+            static const auto darkGray = PAL::CombinePalettes( PAL::GetPalette( PAL::PaletteType::GRAY ), PAL::GetPalette( PAL::PaletteType::DARKENING ) );
+            fheroes2::ApplyPalette( missile, darkGray );
+        }
 
         // The projectile has to hit the target but not go through it so its end position is shifted in the direction to the shooter.
         endPosShift.x = reverse ? ( missile.width() / 2 ) : -( missile.width() / 2 );
@@ -4085,8 +4333,9 @@ void Battle::Interface::RedrawActionNewTurn() const
     listlog->AddMessage( std::move( msg ) );
 }
 
-void Battle::Interface::RedrawActionAttackPart1( Unit & attacker, const Unit & defender, const TargetsInfo & targets )
+void Battle::Interface::RedrawActionAttackPart1( Unit & attacker, const Unit * defender, const TargetsInfo & targets, const int32_t targetCell )
 {
+    assert( defender || Board::isValidIndex( targetCell ) );
     Cursor::Get().SetThemes( Cursor::WAR_POINTER );
 
     _currentUnit = nullptr;
@@ -4095,9 +4344,9 @@ void Battle::Interface::RedrawActionAttackPart1( Unit & attacker, const Unit & d
 
     // Unit 'Position' is position of the tile he's standing at
     const fheroes2::Rect & pos1 = attacker.GetRectPosition();
-    const fheroes2::Rect & pos2 = defender.GetRectPosition();
+    const fheroes2::Rect & pos2 = defender ? defender->GetRectPosition() : Board::GetCell( targetCell )->GetPos();
 
-    const bool archer = attacker.isArchers() && !Unit::isHandFighting( attacker, defender );
+    const bool archer = attacker.isArchers() && ( !defender || !Unit::isHandFighting( attacker, *defender ) );
     const bool isDoubleCell = attacker.isDoubleCellAttack() && 2 == targets.size();
 
     // redraw luck animation
@@ -4105,7 +4354,7 @@ void Battle::Interface::RedrawActionAttackPart1( Unit & attacker, const Unit & d
         RedrawActionLuck( attacker );
     }
 
-    AudioManager::PlaySound( attacker.M82Attk( defender ) );
+    AudioManager::PlaySound( defender ? attacker.M82Attk( *defender ) : fheroes2::getMonsterData( attacker.GetID() ).sounds.rangeAttack );
 
     // long distance attack animation
     if ( archer ) {
@@ -4125,11 +4374,11 @@ void Battle::Interface::RedrawActionAttackPart1( Unit & attacker, const Unit & d
         // Use the front one to calculate the angle, then overwrite
         fheroes2::Point offset = attacker.GetStartMissileOffset( Monster_Info::FRONT );
 
-        const fheroes2::Point targetPos = defender.GetCenterPoint();
+        const fheroes2::Point targetPos = defender ? defender->GetCenterPoint() : fheroes2::Point( pos2.x + pos2.width / 2, pos2.y + pos2.height / 2 );
 
         double angle = GetAngle( fheroes2::Point( shooterPos.x + offset.x, shooterPos.y + offset.y ), targetPos );
         // This check is made only for situations when a target stands on the same row as shooter.
-        if ( attacker.GetHeadIndex() / Board::widthInCells == defender.GetHeadIndex() / Board::widthInCells ) {
+        if ( attacker.GetHeadIndex() / Board::widthInCells == ( defender ? defender->GetHeadIndex() : targetCell ) / Board::widthInCells ) {
             angle = 0;
         }
 
@@ -4174,7 +4423,7 @@ void Battle::Interface::RedrawActionAttackPart1( Unit & attacker, const Unit & d
     }
 }
 
-void Battle::Interface::RedrawActionAttackPart2( Unit & attacker, const Unit & defender, const TargetsInfo & targets, const uint32_t resurrects )
+void Battle::Interface::RedrawActionAttackPart2( Unit & attacker, const Unit * defender, const TargetsInfo & targets, const uint32_t resurrects, const int32_t cloudCell )
 {
     // Reset the delay to wait till the next frame.
     if ( !Game::isDelayNeeded( { Game::DelayType::BATTLE_FRAME_DELAY } ) ) {
@@ -4189,10 +4438,11 @@ void Battle::Interface::RedrawActionAttackPart2( Unit & attacker, const Unit & d
     }
 
     // targets damage animation
-    _redrawActionWincesKills( targets, &attacker, &defender );
-    RedrawTroopDefaultDelay( attacker );
-
-    attacker.SwitchAnimation( Monster_Info::STATIC );
+    _redrawActionWincesKills( targets, &attacker, defender, cloudCell );
+    if ( attacker.isValid() ) {
+        RedrawTroopDefaultDelay( attacker );
+        attacker.SwitchAnimation( Monster_Info::STATIC );
+    }
 
     const bool isMirror = targets.size() == 1 && targets.front().defender->isModes( CAP_MIRRORIMAGE );
     // draw status for first defender
@@ -4246,8 +4496,7 @@ void Battle::Interface::RedrawActionAttackPart2( Unit & attacker, const Unit & d
                 updateStatusBar( msg, resurrects, attacker.GetPluralName( resurrects ) );
             }
             else if ( attacker.isAbilityPresent( fheroes2::MonsterAbilityType::HP_DRAIN ) ) {
-                msg = _n( "1 %{unit} is revived.", "%{count} %{unit} are revived.", resurrects );
-                updateStatusBar( msg, resurrects, attacker.GetPluralName( resurrects ) );
+                showRevivalStatus( attacker, resurrects );
             }
         }
     }
@@ -4255,7 +4504,8 @@ void Battle::Interface::RedrawActionAttackPart2( Unit & attacker, const Unit & d
     _movingUnit = nullptr;
 }
 
-void Battle::Interface::_redrawActionWincesKills( const TargetsInfo & targets, Unit * attacker /* = nullptr */, const Unit * defender /* = nullptr */ )
+void Battle::Interface::_redrawActionWincesKills( const TargetsInfo & targets, Unit * attacker /* = nullptr */, const Unit * defender /* = nullptr */,
+                                                  const int32_t cloudCell )
 {
     // Reset the delay to wait till the next frame.
     if ( !Game::isDelayNeeded( { Game::DelayType::BATTLE_FRAME_DELAY } ) ) {
@@ -4272,10 +4522,15 @@ void Battle::Interface::_redrawActionWincesKills( const TargetsInfo & targets, U
     std::set<Unit *> resistantTarget;
     std::set<int> unitSounds;
 
+    // A cloud aimed at an adjacent empty cell can also hit its shooter. Animate it as a victim only once.
+    const bool attackerIsTarget = attacker && std::any_of( targets.begin(), targets.end(), [attacker]( const TargetInfo & target ) {
+        return target.defender == attacker;
+    } );
+
     // If this was a Lich attack, we should render an explosion cloud over the target unit immediately after the projectile hits the target,
     // along with the unit kill/wince animation.
-    const bool drawLichCloud = ( attacker != nullptr ) && ( defender != nullptr ) && attacker->isArchers() && !Unit::isHandFighting( *attacker, *defender )
-                               && attacker->isAbilityPresent( fheroes2::MonsterAbilityType::AREA_SHOT );
+    const bool drawLichCloud = ( attacker != nullptr ) && ( defender != nullptr || Board::isValidIndex( cloudCell ) ) && attacker->isArchers()
+                               && ( !defender || !Unit::isHandFighting( *attacker, *defender ) ) && attacker->isAbilityPresent( fheroes2::MonsterAbilityType::AREA_SHOT );
 
     // Play sound only if it is not already playing.
     const auto playSoundIfNotPlaying = [&unitSounds]( const int unitSound ) {
@@ -4356,7 +4611,10 @@ void Battle::Interface::_redrawActionWincesKills( const TargetsInfo & targets, U
         // Render a Lich cloud above the target unit if it is a Lich attack and if the cloud animation is not already finished.
         if ( drawLichCloud && lichCloudFrame < lichCloudMaxFrame ) {
             const fheroes2::Sprite & spellSprite = Assets::getImage( ICN::LICHCLOD, lichCloudFrame );
-            const fheroes2::Point & pos = CalculateSpellPosition( *defender, ICN::LICHCLOD, spellSprite );
+            const auto & cell = Board::isValidIndex( cloudCell ) ? Board::GetCell( cloudCell )->GetPos() : defender->GetRectPosition();
+            const fheroes2::Point pos = Board::isValidIndex( cloudCell )
+                                            ? fheroes2::Point( cell.x + cell.width / 2 + spellSprite.x(), cell.y + cell.height + cellYOffset + spellSprite.y() )
+                                            : CalculateSpellPosition( *defender, ICN::LICHCLOD, spellSprite );
             fheroes2::Blit( spellSprite, _mainSurface, pos.x, pos.y, false );
             ++lichCloudFrame;
         }
@@ -4395,14 +4653,14 @@ void Battle::Interface::_redrawActionWincesKills( const TargetsInfo & targets, U
         // IMPORTANT: The game engine can change STATIC animation to IDLE, especially for Ghosts and Zombies,
         // so we need also to check for IDLE where we check for STATIC.
         if ( ( animatingTargets == finishedAnimationCount ) && ( !drawLichCloud || ( lichCloudFrame == lichCloudMaxFrame ) )
-             && ( ( attacker == nullptr ) || ( attacker->animation.getCurrentState() == Monster_Info::STATIC )
+             && ( ( attacker == nullptr ) || attackerIsTarget || ( attacker->animation.getCurrentState() == Monster_Info::STATIC )
                   || ( attacker->animation.getCurrentState() == Monster_Info::IDLE ) ) ) {
             // All unit animation frames are rendered and if it was a Lich attack then also its cloud frames are rendered too.
             break;
         }
 
         // Progress all units animations.
-        if ( attacker != nullptr ) {
+        if ( attacker != nullptr && !attackerIsTarget ) {
             if ( attacker->isFinishAnimFrame() ) {
                 attacker->SwitchAnimation( Monster_Info::STATIC );
             }
@@ -4873,7 +5131,8 @@ void Battle::Interface::redrawActionSpellCastStatus( const Spell & spell, int32_
     }
 }
 
-void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t dst, const HeroBase * caster, const TargetsInfo & targets )
+void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t dst, const HeroBase * caster, const TargetsInfo & targets,
+                                                    const Unit * creatureCaster )
 {
     // Reset the idle animation delay timer to prevent the target unit from starting the idle animation.
     for ( const TargetInfo & spellTarget : targets ) {
@@ -4916,7 +5175,22 @@ void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t
     case Spell::COLDRING:
         _redrawActionColdRingSpell( dst, targets );
         break;
+    case Spell::IMPLOSION:
+        _redrawActionColdRingSpell( dst, targets, true );
+        break;
 
+    case Spell::MASSRESISTFIRE:
+    case Spell::MASSRESISTWATER:
+    case Spell::MASSRESISTAIR:
+    case Spell::MASSRESISTEARTH:
+        RedrawTargetsWithFrameAnimation( targets, ICN::RESIST_FIRE_EFFECT + spell.GetID() - Spell::MASSRESISTFIRE, M82::FromSpell( spell.GetID() ), false );
+        break;
+    case Spell::MASSSTONESKIN:
+        RedrawTargetsWithFrameAnimation( targets, ICN::STONSKIN, M82::FromSpell( spell.GetID() ), false );
+        break;
+    case Spell::MASSBLOODLUST:
+        _redrawActionBloodLustSpell( targets );
+        break;
     case Spell::MASSSHIELD:
         RedrawTargetsWithFrameAnimation( targets, ICN::SHIELD, M82::FromSpell( spell.GetID() ), false );
         break;
@@ -4980,6 +5254,7 @@ void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t
                 RedrawTroopWithFrameAnimation( *target, ICN::BLIND, M82::FromSpell( spell.GetID() ), NONE );
                 break;
             case Spell::CURE:
+            case Spell::REGENERATION:
                 RedrawTroopWithFrameAnimation( *target, ICN::MAGIC01, M82::FromSpell( spell.GetID() ), NONE );
                 break;
             case Spell::SLOW:
@@ -4996,6 +5271,13 @@ void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t
                 break;
             case Spell::ANTIMAGIC:
                 RedrawTroopWithFrameAnimation( *target, ICN::MAGIC06, M82::FromSpell( spell.GetID() ), NONE );
+                break;
+            case Spell::RESISTFIRE:
+            case Spell::RESISTWATER:
+            case Spell::RESISTAIR:
+            case Spell::RESISTEARTH:
+                RedrawTroopWithFrameAnimation( *target, ICN::RESIST_FIRE_EFFECT + spell.GetID() - Spell::RESISTFIRE,
+                                              M82::FromSpell( spell.GetID() ), NONE );
                 break;
             case Spell::DISPEL:
                 RedrawTroopWithFrameAnimation( *target, ICN::MAGIC07, M82::FromSpell( spell.GetID() ), NONE );
@@ -5021,22 +5303,34 @@ void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t
 
             // uniq spell animation
             case Spell::ARROW:
-                _redrawActionArrowSpell( *target );
+                _redrawActionArrowSpell( *target, creatureCaster );
+                break;
+            case Spell::DOOM:
+                if ( caster ) {
+                    _redrawActionArrowSpell( *target, nullptr, true );
+                }
+                else {
+                    AudioManager::PlaySound( M82::FromSpell( Spell::DOOM ) );
+                }
                 break;
             case Spell::BLOODLUST:
-                _redrawActionBloodLustSpell( *target );
+                _redrawActionBloodLustSpell( targets );
                 break;
             case Spell::CHAINLIGHTNING:
-                _redrawActionChainLightningSpell( targets );
+                _redrawActionChainLightningSpell( targets, creatureCaster );
                 break;
             case Spell::COLDRAY:
-                _redrawActionColdRaySpell( *target );
+                _redrawActionColdRaySpell( *target, creatureCaster );
+                break;
+            case Spell::DISJUNCTION:
+                _redrawRaySpell( *target, ICN::DISRRAY, M82::DISRUPTR, 24, creatureCaster );
+                RedrawTroopWithFrameAnimation( *target, ICN::DISJUNCTION_IMPACT, M82::UNKNOWN, NONE );
                 break;
             case Spell::DISRUPTINGRAY:
-                _redrawActionDisruptingRaySpell( *target );
+                _redrawActionDisruptingRaySpell( *target, creatureCaster );
                 break;
             case Spell::LIGHTNINGBOLT:
-                _redrawActionLightningBoltSpell( *target );
+                _redrawActionLightningBoltSpell( *target, creatureCaster );
                 break;
             case Spell::PETRIFY:
                 _redrawActionStoneSpell( *target );
@@ -5045,7 +5339,11 @@ void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t
             case Spell::SUMMONAELEMENT:
             case Spell::SUMMONFELEMENT:
             case Spell::SUMMONWELEMENT:
-                _redrawActionSummonElementalSpell( *target );
+            case Spell::SUMMONGENIES:
+            case Spell::SUMMONGENIE:
+            case Spell::PHANTOMARCHER:
+            case Spell::PHANTOMARCHERS:
+                _redrawActionSummonElementalSpell( targets );
                 break;
             case Spell::TELEPORT:
                 _redrawActionTeleportSpell( *target, dst );
@@ -5070,9 +5368,26 @@ void Battle::Interface::redrawActionSpellCastPart1( const Spell & spell, int32_t
     }
 }
 
-void Battle::Interface::redrawActionSpellCastPart2( const Spell & spell, const TargetsInfo & targets )
+void Battle::Interface::redrawActionSpellCastPart2( const Spell & spell, const TargetsInfo & targets, const std::string & casterName )
 {
-    if ( spell.isDamage() ) {
+    if ( spell == Spell::BANISH ) {
+        if ( !targets.empty() ) {
+            Unit & target = *targets.front().defender;
+            if ( !target.isValid() && !casterName.empty() ) {
+                std::string message = _( "%{hero} banishes the summoned %{creatures} permanently." );
+                StringReplace( message, "%{hero}", casterName );
+                if ( target.isSolmyr() ) {
+                    StringReplace( message, "%{creatures}", target.GetMultiName() );
+                }
+                else {
+                    StringReplaceWithLowercase( message, "%{creatures}", target.GetMultiName() );
+                }
+                setStatus( message, true );
+            }
+            _redrawActionBanishSpell( target );
+        }
+    }
+    else if ( spell.isDamage() ) {
         uint32_t killed = 0;
         uint32_t totalDamage = 0;
         uint32_t maximumDamage = 0;
@@ -5095,7 +5410,11 @@ void Battle::Interface::redrawActionSpellCastPart2( const Spell & spell, const T
             // For some spells the damage animation is done during the flame animation after the spell animation.
         case Spell::DEATHRIPPLE:
         case Spell::DEATHWAVE:
+        case Spell::IMPLOSION:
             RedrawTargetsWithFrameAnimation( targets, ICN::REDDEATH, M82::UNKNOWN, true );
+            break;
+        case Spell::DOOM:
+            redrawActionDoomImpact( targets, true );
             break;
         case Spell::HOLYWORD:
         case Spell::HOLYSHOUT:
@@ -5141,7 +5460,7 @@ void Battle::Interface::redrawActionSpellCastPart2( const Spell & spell, const T
                     status.setMessage( msg, true );
                 }
             }
-            else if ( spell.isAliveOnly() ) {
+            else if ( spell.isAliveOnly() && !spell.isSingleTarget() ) {
                 if ( damagedMonsters == 1 ) {
                     msg = _( "The %{spell} does %{damage} damage to one living creature." );
                     StringReplace( msg, "%{spell}", spell.GetName() );
@@ -5194,12 +5513,57 @@ void Battle::Interface::redrawActionSpellCastPart2( const Spell & spell, const T
     assert( _movingUnit == nullptr );
 }
 
+void Battle::Interface::redrawActionEvilEye( const TargetsInfo & targets, const Unit & attacker )
+{
+    // Only Holy Word/Shout's unit impact: no battlefield flash or hero casting animation.
+    RedrawTargetsWithFrameAnimation( targets, ICN::MAGIC08, M82::UNKNOWN, true );
+    for ( const auto & target : targets ) {
+        std::string message = _n( "%{count} %{creature} succumbs to the %{attacker}' evil eye!", "%{count} %{creature} succumb to the %{attacker}' evil eye!", target.killed );
+        StringReplace( message, "%{count}", target.killed );
+        StringReplaceWithLowercase( message, "%{attacker}", attacker.GetMultiName() );
+        StringReplaceWithLowercase( message, "%{creature}", target.defender->GetPluralName( target.killed ) );
+        setStatus( message, true );
+    }
+}
+
+void Battle::Interface::redrawActionCreatureCast( Unit & caster, const fheroes2::Rect & target )
+{
+    Cursor::Get().SetThemes( Cursor::WAR_POINTER );
+    const bool wasReflected = caster.isReflect();
+    caster.UpdateDirection( target );
+
+    const int32_t casterY = caster.GetRectPosition().y;
+    const int direction = target.y < casterY ? Monster_Info::TOP : ( target.y > casterY ? Monster_Info::BOTTOM : Monster_Info::FRONT );
+    const int attack = ( caster.Monster::isArchers() ? Monster_Info::RANG_TOP : Monster_Info::MELEE_TOP ) + 2 * direction;
+    if ( caster.SwitchAnimation( { attack, attack + 1 } ) ) {
+        Game::AnimateResetDelay( Game::DelayType::BATTLE_FRAME_DELAY );
+        RedrawTroopDefaultDelay( caster );
+    }
+    caster.SwitchAnimation( Monster_Info::STATIC );
+    caster.SetReflection( wasReflected );
+}
+
+void Battle::Interface::redrawAttackDodge( const Unit & unit )
+{
+    std::string message = _n( "The %{creature} dodges the attack!", "The %{creature} dodge the attack!", unit.GetCount() );
+    StringReplaceWithLowercase( message, "%{creature}", unit.GetMultiName() );
+    setStatus( message, true );
+}
+
+void Battle::Interface::redrawActionDoomImpact( const TargetsInfo & targets, const bool animateDamage )
+{
+    RedrawTargetsWithFrameAnimation( targets, ICN::REDDEATH, animateDamage ? M82::UNKNOWN : M82::FromSpell( Spell::DOOM ), animateDamage );
+}
+
 void Battle::Interface::RedrawActionMonsterSpellCastStatus( const Spell & spell, const Unit & attacker, const TargetInfo & target )
 {
     std::string msg;
     const uint32_t attackerCount = attacker.GetCount();
 
     switch ( spell.GetID() ) {
+    case Spell::DOOM:
+        msg = _n( "The %{attacker}'s attack dooms the %{target}!", "The %{attacker}' attack dooms the %{target}!", attackerCount );
+        break;
     case Spell::BLIND:
         msg = _n( "The %{attacker}'s attack blinds the %{target}!", "The %{attacker}' attack blinds the %{target}!", attackerCount );
         break;
@@ -5216,8 +5580,6 @@ void Battle::Interface::RedrawActionMonsterSpellCastStatus( const Spell & spell,
         msg = _n( "The %{attacker} dispels all good spells on your %{target}!", "The %{attacker} dispel all good spells on your %{target}!", attackerCount );
         break;
     default:
-        // Did you add a new monster spell casting ability? Add the logic above!
-        assert( 0 );
         msg = _n( "The %{attacker} casts %{spell} on the %{target}!", "The %{attacker} cast %{spell} on the %{target}!", attackerCount );
         StringReplace( msg, "%{spell}", spell.GetName() );
         break;
@@ -5409,6 +5771,13 @@ void Battle::Interface::RedrawActionLuck( const Unit & unit )
             }
         }
     }
+}
+
+void Battle::Interface::redrawOpeningBuffs( const TargetsInfo & targets, const std::string & name )
+{
+    for ( const TargetInfo & target : targets ) target.defender->checkIdleDelay();
+    setStatus( name, true );
+    RedrawTargetsWithFrameAnimation( targets, ICN::MORALEG, M82::GOODMRLE, false );
 }
 
 void Battle::Interface::RedrawActionMorale( Unit & unit, const bool isGoodMorale )
@@ -5655,21 +6024,28 @@ void Battle::Interface::RedrawActionCatapultPart2( const CastleDefenseStructure 
     catapult_frame = 0;
 }
 
-void Battle::Interface::_redrawActionArrowSpell( const Unit & target )
+std::optional<fheroes2::Point> Battle::Interface::_getSpellCastPosition( const Unit * creatureCaster ) const
 {
-    const HeroBase * caster = arena.GetCurrentCommander();
+    if ( creatureCaster ) return creatureCaster->GetCenterPoint();
+    const HeroBase * hero = arena.GetCurrentCommander();
+    if ( hero && _attackingOpponent && _attackingOpponent->GetHero() == hero ) return _attackingOpponent->GetCastPosition();
+    if ( hero && _defendingOpponent && _defendingOpponent->GetHero() == hero ) return _defendingOpponent->GetCastPosition();
+    return std::nullopt;
+}
 
-    if ( caster ) {
-        const fheroes2::Point missileStart = caster == _attackingOpponent->GetHero() ? _attackingOpponent->GetCastPosition() : _defendingOpponent->GetCastPosition();
+void Battle::Interface::_redrawActionArrowSpell( const Unit & target, const Unit * creatureCaster, const bool doom )
+{
+    if ( const auto origin = _getSpellCastPosition( creatureCaster ) ) {
+        const fheroes2::Point missileStart = *origin;
 
         const fheroes2::Point targetPos = target.GetCenterPoint();
         const double angle = GetAngle( missileStart, targetPos );
 
         Cursor::Get().SetThemes( Cursor::WAR_POINTER );
-        AudioManager::PlaySound( M82::MAGCAROW );
+        AudioManager::PlaySound( M82::FromSpell( doom ? Spell::DOOM : Spell::ARROW ) );
 
-        // Magic arrow == Archer missile
-        RedrawMissileAnimation( missileStart, targetPos, angle, Monster::ARCHER );
+        // Magic Arrow uses the Archer missile.
+        RedrawMissileAnimation( missileStart, targetPos, angle, Monster::ARCHER, doom );
     }
 }
 
@@ -5802,7 +6178,7 @@ void Battle::Interface::_redrawActionTeleportSpell( Unit & target, const int32_t
     }
 }
 
-void Battle::Interface::_redrawActionSummonElementalSpell( Unit & target )
+void Battle::Interface::_redrawActionSummonElementalSpell( const TargetsInfo & targets )
 {
     LocalEvent & le = LocalEvent::Get();
 
@@ -5822,15 +6198,19 @@ void Battle::Interface::_redrawActionSummonElementalSpell( Unit & target )
 
         if ( Game::validateAnimationDelay( Game::DelayType::BATTLE_SPELL_DELAY ) ) {
             currentAlpha += alphaStep;
-            target.SetCustomAlpha( currentAlpha );
+            for ( const auto & target : targets ) {
+                target.defender->SetCustomAlpha( currentAlpha );
+            }
             Redraw();
         }
     }
 
-    target.SetCustomAlpha( 255 );
+    for ( const auto & target : targets ) {
+        target.defender->SetCustomAlpha( 255 );
+    }
 }
 
-void Battle::Interface::redrawActionMirrorImageSpell( const HeroBase & caster, const int32_t targetCell, const Unit & originalUnit, Unit & mirrorUnit )
+void Battle::Interface::redrawActionMirrorImageSpell( const HeroBase * caster, const int32_t targetCell, const Unit & originalUnit, Unit & mirrorUnit )
 {
     Cursor::Get().SetThemes( Cursor::WAR_POINTER );
 
@@ -5856,14 +6236,13 @@ void Battle::Interface::redrawActionMirrorImageSpell( const HeroBase & caster, c
     }
 
     // Animate casting.
-    const bool isLeftOpponent = ( caster.GetColor() == arena.getAttackingArmyColor() );
+    const bool isLeftOpponent = ( caster && caster->GetColor() == arena.getAttackingArmyColor() );
     const bool isCastDown = isHeroCastDown( targetCell, isLeftOpponent );
 
-    OpponentSprite * opponent = isLeftOpponent ? _attackingOpponent.get() : _defendingOpponent.get();
-    assert( opponent != nullptr );
+    OpponentSprite * opponent = caster ? ( isLeftOpponent ? _attackingOpponent.get() : _defendingOpponent.get() ) : nullptr;
 
-    opponent->SetAnimation( isCastDown ? Battle::HeroAnimation::OP_CAST_DOWN : Battle::HeroAnimation::OP_CAST_UP );
-    _animateOpponents( opponent );
+    if ( opponent ) opponent->SetAnimation( isCastDown ? Battle::HeroAnimation::OP_CAST_DOWN : Battle::HeroAnimation::OP_CAST_UP );
+    if ( opponent ) _animateOpponents( opponent );
 
     const fheroes2::Point & unitPos = originalUnit.GetRectPosition().getPosition();
     const fheroes2::Point & mirrorPos = mirrorUnit.GetRectPosition().getPosition();
@@ -5897,9 +6276,9 @@ void Battle::Interface::redrawActionMirrorImageSpell( const HeroBase & caster, c
     }
 
     // Run caster's "cast return" animation.
-    opponent->SetAnimation( isCastDown ? Battle::HeroAnimation::OP_CAST_DOWN_RETURN : Battle::HeroAnimation::OP_CAST_UP_RETURN );
-    _animateOpponents( opponent );
-    opponent->SetAnimation( Battle::HeroAnimation::OP_STATIC );
+    if ( opponent ) opponent->SetAnimation( isCastDown ? Battle::HeroAnimation::OP_CAST_DOWN_RETURN : Battle::HeroAnimation::OP_CAST_UP_RETURN );
+    if ( opponent ) _animateOpponents( opponent );
+    if ( opponent ) opponent->SetAnimation( Battle::HeroAnimation::OP_STATIC );
 
     // Restore the initial state.
     mirrorUnit.SwitchAnimation( Monster_Info::STATIC );
@@ -5911,6 +6290,7 @@ void Battle::Interface::redrawActionMirrorImageSpell( const HeroBase & caster, c
 
     setStatus( _( "The mirror image is created." ), true );
 }
+
 
 void Battle::Interface::_redrawLightningOnTargets( const std::vector<fheroes2::Point> & points, const fheroes2::Rect & drawRoi )
 {
@@ -6029,12 +6409,13 @@ void Battle::Interface::_redrawLightningOnTargets( const std::vector<fheroes2::P
     }
 }
 
-void Battle::Interface::_redrawActionLightningBoltSpell( const Unit & target )
+void Battle::Interface::_redrawActionLightningBoltSpell( const Unit & target, const Unit * creatureCaster )
 {
     _currentUnit = nullptr;
 
-    const fheroes2::Point startingPos
-        = arena.GetCurrentCommander() == _attackingOpponent->GetHero() ? _attackingOpponent->GetCastPosition() : _defendingOpponent->GetCastPosition();
+    const auto origin = _getSpellCastPosition( creatureCaster );
+    if ( !origin ) return;
+    const fheroes2::Point startingPos = *origin;
     const fheroes2::Rect & pos = target.GetRectPosition();
     const fheroes2::Point endPos( pos.x + pos.width / 2, pos.y );
 
@@ -6043,10 +6424,11 @@ void Battle::Interface::_redrawActionLightningBoltSpell( const Unit & target )
     _redrawLightningOnTargets( points, _surfaceInnerArea );
 }
 
-void Battle::Interface::_redrawActionChainLightningSpell( const TargetsInfo & targets )
+void Battle::Interface::_redrawActionChainLightningSpell( const TargetsInfo & targets, const Unit * creatureCaster )
 {
-    const fheroes2::Point startingPos
-        = arena.GetCurrentCommander() == _attackingOpponent->GetHero() ? _attackingOpponent->GetCastPosition() : _defendingOpponent->GetCastPosition();
+    const auto origin = _getSpellCastPosition( creatureCaster );
+    if ( !origin ) return;
+    const fheroes2::Point startingPos = *origin;
     std::vector<fheroes2::Point> points;
     points.reserve( size( targets ) + 1 );
     points.push_back( startingPos );
@@ -6059,21 +6441,75 @@ void Battle::Interface::_redrawActionChainLightningSpell( const TargetsInfo & ta
     _redrawLightningOnTargets( points, _surfaceInnerArea );
 }
 
-void Battle::Interface::_redrawActionBloodLustSpell( const Unit & target )
+void Battle::Interface::redrawAutomaticSpell( const Spell & spell, const TargetsInfo & targets )
+{
+    if ( targets.empty() ) {
+        return;
+    }
+    int icn = ICN::UNKNOWN;
+    switch ( spell.GetID() ) {
+    case Spell::BLOODLUST:
+        _redrawActionBloodLustSpell( targets );
+        return;
+    case Spell::BLESS:
+        icn = ICN::BLESS;
+        break;
+    case Spell::HASTE:
+        icn = ICN::HASTE;
+        break;
+    case Spell::DRAGONSLAYER:
+        icn = ICN::DRAGSLAY;
+        break;
+    case Spell::STONESKIN:
+        icn = ICN::STONSKIN;
+        break;
+    case Spell::STEELSKIN:
+        icn = ICN::STELSKIN;
+        break;
+    case Spell::SHIELD:
+        icn = ICN::SHIELD;
+        break;
+    case Spell::ANTIMAGIC:
+        icn = ICN::MAGIC06;
+        break;
+    case Spell::RESISTFIRE:
+    case Spell::RESISTWATER:
+    case Spell::RESISTAIR:
+    case Spell::RESISTEARTH:
+        icn = ICN::RESIST_FIRE_EFFECT + spell.GetID() - Spell::RESISTFIRE;
+        break;
+    default:
+        assert( 0 );
+        return;
+    }
+    RedrawTargetsWithFrameAnimation( targets, icn, M82::FromSpell( spell.GetID() ), false );
+    setStatus( spell.GetName(), true );
+}
+
+void Battle::Interface::_redrawActionBloodLustSpell( const TargetsInfo & targets )
 {
     LocalEvent & le = LocalEvent::Get();
-
-    const fheroes2::Sprite & unitSprite = Assets::getImage( target.GetMonsterSprite(), target.GetFrame() );
-
-    fheroes2::Sprite bloodlustEffect( unitSprite );
-    fheroes2::ApplyPalette( bloodlustEffect, PAL::GetPalette( PAL::PaletteType::RED ) );
-
-    fheroes2::Sprite mixSprite;
+    std::map<uint32_t, std::pair<fheroes2::Sprite, fheroes2::Sprite>> sprites;
+    assert( _bloodlustSprites.empty() );
+    for ( const auto & target : targets ) {
+        if ( !target.defender ) {
+            continue;
+        }
+        const auto uid = target.defender->GetUID();
+        const auto & original = Assets::getImage( target.defender->GetMonsterSprite(), target.defender->GetFrame() );
+        auto & pair = sprites[uid];
+        pair.first = original;
+        pair.second = original;
+        fheroes2::ApplyPalette( pair.second, PAL::GetPalette( PAL::PaletteType::RED ) );
+        _bloodlustSprites[uid] = original;
+    }
+    if ( sprites.empty() ) {
+        return;
+    }
 
     Cursor::Get().SetThemes( Cursor::WAR_POINTER );
 
-    _currentUnit = &target;
-    _spriteInsteadCurrentUnit = &mixSprite;
+    _currentUnit = nullptr;
 
     const uint32_t bloodlustDelay = 1800 / 20;
     // duration is 1900ms
@@ -6087,15 +6523,19 @@ void Battle::Interface::_redrawActionBloodLustSpell( const Unit & target )
     // Make sure that the first run is passed immediately.
     assert( !Game::isCustomDelayNeeded( bloodlustDelay ) );
 
-    while ( le.HandleEvents( Game::isCustomDelayNeeded( bloodlustDelay ) || Game::isDelayNeeded( _commonAnimationsDelays ) ) && Mixer::isPlaying( -1 ) ) {
+    while ( le.HandleEvents( Game::isCustomDelayNeeded( bloodlustDelay ) || Game::isDelayNeeded( _commonAnimationsDelays ) )
+            && ( frame < 20 || Mixer::isPlaying( -1 ) ) ) {
         _checkGlobalEvents( le );
 
         // To smoothly render the software mouse cursor by `le.HandleEvents()` we need to reset all passed delays.
         const bool needSpellAnimation = Game::validateCustomAnimationDelay( bloodlustDelay );
         if ( frame < 20 ) {
             if ( needSpellAnimation ) {
-                mixSprite = unitSprite;
-                fheroes2::AlphaBlit( bloodlustEffect, mixSprite, alpha );
+                for ( const auto & [uid, pair] : sprites ) {
+                    auto & mixed = _bloodlustSprites.at( uid );
+                    mixed = pair.first;
+                    fheroes2::AlphaBlit( pair.second, mixed, alpha );
+                }
                 Redraw();
                 _needRedraw = false;
 
@@ -6110,8 +6550,9 @@ void Battle::Interface::_redrawActionBloodLustSpell( const Unit & target )
         }
     }
 
-    _currentUnit = nullptr;
-    _spriteInsteadCurrentUnit = nullptr;
+    _bloodlustSprites.clear();
+    Redraw();
+    _needRedraw = false;
 }
 
 void Battle::Interface::_redrawActionStoneSpell( const Unit & target )
@@ -6176,6 +6617,58 @@ void Battle::Interface::_redrawActionStoneSpell( const Unit & target )
     }
 }
 
+void Battle::Interface::_redrawActionBanishSpell( Unit & target )
+{
+    const auto & unitSprite = Assets::getImage( target.GetMonsterSprite(), target.GetFrame() );
+    fheroes2::Sprite ghostSprite( unitSprite );
+    fheroes2::ApplyPalette( ghostSprite, PAL::GetPalette( PAL::PaletteType::MIRROR_IMAGE ) );
+
+    const bool erased = !target.isValid();
+    const uint8_t originalAlpha = target.GetCustomAlpha();
+    fheroes2::Sprite frameSprite( unitSprite );
+    _currentUnit = &target;
+    _spriteInsteadCurrentUnit = &frameSprite;
+    _currentCellIndex = -1;
+    target.SwitchAnimation( Monster_Info::STAND_STILL );
+    Cursor::Get().SetThemes( Cursor::WAR_POINTER );
+
+    AudioManager::PlaySound( M82::FromSpell( Spell::BANISH ) );
+
+    LocalEvent & le = LocalEvent::Get();
+    const auto delays = _mergeWithCommonAnimationsDelays( { Game::DelayType::BATTLE_SPELL_DELAY } );
+    constexpr int32_t frameCount = 16;
+    int32_t frame = 0;
+    Game::passAnimationDelay( Game::DelayType::BATTLE_SPELL_DELAY );
+
+    while ( frame < frameCount && le.HandleEvents( Game::isDelayNeeded( delays ) ) ) {
+        _checkGlobalEvents( le );
+        if ( !Game::validateAnimationDelay( Game::DelayType::BATTLE_SPELL_DELAY ) ) {
+            continue;
+        }
+
+        ++frame;
+        frameSprite = unitSprite;
+        fheroes2::AlphaBlit( ghostSprite, frameSprite, static_cast<uint8_t>( 255 * frame / frameCount ) );
+        if ( erased ) {
+            const int32_t erasedRows = frameSprite.height() * frame / frameCount;
+            if ( erasedRows > 0 ) {
+                fheroes2::FillTransform( frameSprite, 0, 0, frameSprite.width(), erasedRows, 1 );
+            }
+        }
+        else {
+            target.SetCustomAlpha( static_cast<uint8_t>( originalAlpha - ( originalAlpha - originalAlpha / 2 ) * frame / frameCount ) );
+        }
+        Redraw();
+        _needRedraw = false;
+    }
+
+    _currentUnit = nullptr;
+    _spriteInsteadCurrentUnit = nullptr;
+    target.SwitchAnimation( Monster_Info::STATIC );
+    target.SetCustomAlpha( erased ? 0 : originalAlpha );
+    Redraw();
+}
+
 void Battle::Interface::_redrawActionResurrectSpell( Unit & target, const Spell & spell )
 {
     if ( !target.isValid() ) {
@@ -6217,20 +6710,36 @@ void Battle::Interface::_redrawActionResurrectSpell( Unit & target, const Spell 
     RedrawTroopWithFrameAnimation( target, ICN::YINYANG, M82::UNKNOWN, target.GetHitPoints() == 0 ? RESURRECT : NONE );
 }
 
-void Battle::Interface::_redrawActionColdRaySpell( Unit & target )
+void Battle::Interface::_redrawActionColdRaySpell( Unit & target, const Unit * creatureCaster )
 {
-    _redrawRaySpell( target, ICN::COLDRAY, M82::COLDRAY, 18 );
+    _redrawRaySpell( target, ICN::COLDRAY, M82::COLDRAY, 18, creatureCaster );
     RedrawTroopWithFrameAnimation( target, ICN::ICECLOUD, M82::UNKNOWN, NONE );
 }
 
-void Battle::Interface::_redrawRaySpell( const Unit & target, const int spellICN, const int spellSound, const int32_t size )
+void Battle::Interface::_redrawRaySpell( const Unit & target, const int spellICN, const int spellSound, const int32_t size, const Unit * creatureCaster )
 {
     Cursor & cursor = Cursor::Get();
     LocalEvent & le = LocalEvent::Get();
 
-    // Casting hero position
-    const fheroes2::Point startingPos
-        = arena.GetCurrentCommander() == _attackingOpponent->GetHero() ? _attackingOpponent->GetCastPosition() : _defendingOpponent->GetCastPosition();
+    // Innate effects originate from the creature, including when its army has no hero.
+    // Opponent sprites can exist with a null hero and must never be used as casters in that case.
+    fheroes2::Point startingPos;
+    if ( creatureCaster != nullptr ) {
+        startingPos = creatureCaster->GetCenterPoint();
+    }
+    else {
+        const HeroBase * commander = arena.GetCurrentCommander();
+        if ( commander != nullptr && _attackingOpponent && _attackingOpponent->GetHero() == commander ) {
+            startingPos = _attackingOpponent->GetCastPosition();
+        }
+        else if ( commander != nullptr && _defendingOpponent && _defendingOpponent->GetHero() == commander ) {
+            startingPos = _defendingOpponent->GetCastPosition();
+        }
+        else {
+            // A ray without a valid source can still show the target's impact animation.
+            return;
+        }
+    }
     const fheroes2::Point targetPos = target.GetCenterPoint();
 
     const std::vector<fheroes2::Point> path = getLinePoints( startingPos, targetPos, size );
@@ -6256,11 +6765,11 @@ void Battle::Interface::_redrawRaySpell( const Unit & target, const int spellICN
     }
 }
 
-void Battle::Interface::_redrawActionDisruptingRaySpell( Unit & target )
+void Battle::Interface::_redrawActionDisruptingRaySpell( Unit & target, const Unit * creatureCaster )
 {
     LocalEvent & le = LocalEvent::Get();
 
-    _redrawRaySpell( target, ICN::DISRRAY, M82::DISRUPTR, 24 );
+    _redrawRaySpell( target, ICN::DISRRAY, M82::DISRUPTR, 24, creatureCaster );
 
     // Hide the counter.
     target.SwitchAnimation( Monster_Info::STAND_STILL );
@@ -6391,12 +6900,12 @@ void Battle::Interface::_redrawActionDeathWaveSpell( const int32_t strength )
     SwitchAllUnitsAnimation( Monster_Info::STATIC );
 }
 
-void Battle::Interface::_redrawActionColdRingSpell( const int32_t dst, const TargetsInfo & targets )
+void Battle::Interface::_redrawActionColdRingSpell( const int32_t dst, const TargetsInfo & targets, const bool implosion )
 {
     LocalEvent & le = LocalEvent::Get();
 
-    const int icn = ICN::COLDRING;
-    const int m82 = M82::FromSpell( Spell::COLDRING );
+    const int icn = implosion ? ICN::IMPLOSION_EFFECT : ICN::COLDRING;
+    const int m82 = M82::FromSpell( implosion ? Spell::IMPLOSION : Spell::COLDRING );
     uint32_t frame = 0;
     const fheroes2::Rect & center = Board::GetCell( dst )->GetPos();
 
@@ -6445,7 +6954,15 @@ void Battle::Interface::_redrawActionColdRingSpell( const int32_t dst, const Tar
     }
 }
 
-void Battle::Interface::_redrawActionHolyShoutSpell( const uint8_t strength )
+void Battle::Interface::redrawSwordOfFrost()
+{
+    _redrawActionHolyShoutSpell( 24, true );
+    setStatus( _( "The Sword of Frost freezes the enemy army!" ), true );
+    Redraw();
+    fheroes2::Display::instance().render();
+}
+
+void Battle::Interface::_redrawActionHolyShoutSpell( const uint8_t strength, const bool frost )
 {
     Cursor & cursor = Cursor::Get();
     LocalEvent & le = LocalEvent::Get();
@@ -6503,7 +7020,7 @@ void Battle::Interface::_redrawActionHolyShoutSpell( const uint8_t strength )
     // Make sure that the first run is passed immediately.
     assert( !Game::isCustomDelayNeeded( spellcastDelay ) );
 
-    AudioManager::PlaySound( M82::MASSCURS );
+    AudioManager::PlaySound( frost ? M82::FromSpell( Spell::MASSSLOW ) : M82::MASSCURS );
 
     while ( le.HandleEvents( Game::isCustomDelayNeeded( spellcastDelay ) ) && frame < maxFrame ) {
         if ( Game::validateCustomAnimationDelay( spellcastDelay ) ) {
@@ -6658,17 +7175,16 @@ void Battle::Interface::_redrawActionArmageddonSpell()
     }
 }
 
-void Battle::Interface::redrawActionEarthquakeSpellPart1( const HeroBase & caster, const std::vector<CastleDefenseStructure> & targets )
+void Battle::Interface::redrawActionEarthquakeSpellPart1( const HeroBase * caster, const std::vector<CastleDefenseStructure> & targets )
 {
     Cursor::Get().SetThemes( Cursor::WAR_POINTER );
 
     // Animate casting.
-    const bool isLeftOpponent = ( caster.GetColor() == arena.getAttackingArmyColor() );
-    OpponentSprite * opponent = isLeftOpponent ? _attackingOpponent.get() : _defendingOpponent.get();
-    assert( opponent != nullptr );
+    const bool isLeftOpponent = ( caster && caster->GetColor() == arena.getAttackingArmyColor() );
+    OpponentSprite * opponent = caster ? ( isLeftOpponent ? _attackingOpponent.get() : _defendingOpponent.get() ) : nullptr;
 
-    opponent->SetAnimation( Battle::HeroAnimation::OP_CAST_MASS );
-    _animateOpponents( opponent );
+    if ( opponent ) opponent->SetAnimation( Battle::HeroAnimation::OP_CAST_MASS );
+    if ( opponent ) _animateOpponents( opponent );
 
     fheroes2::Rect area = GetArea();
     area.height -= status.height;
@@ -6718,7 +7234,7 @@ void Battle::Interface::redrawActionEarthquakeSpellPart1( const HeroBase & caste
     }
 
     // Set end of casting animation. The animation will be done by `CheckGlobalEvents()`.
-    opponent->SetAnimation( Battle::HeroAnimation::OP_CAST_MASS_RETURN );
+    if ( opponent ) opponent->SetAnimation( Battle::HeroAnimation::OP_CAST_MASS_RETURN );
 
     // Draw buildings demolition clouds.
     const int icn = ICN::LICHCLOD;
@@ -6765,6 +7281,7 @@ void Battle::Interface::redrawActionEarthquakeSpellPart1( const HeroBase & caste
         }
     }
 }
+
 
 void Battle::Interface::redrawActionEarthquakeSpellPart2( const std::vector<CastleDefenseStructure> & targets )
 {
@@ -6819,9 +7336,24 @@ void Battle::Interface::redrawActionEarthquakeSpellPart2( const std::vector<Cast
 
 void Battle::Interface::RedrawActionRemoveMirrorImage( const std::vector<Unit *> & mirrorImages )
 {
-    if ( mirrorImages.empty() ) // nothing to animate
+    if ( mirrorImages.empty() ) {
         return;
+    }
 
+    _fadeOutUnits( mirrorImages );
+    setStatus( _( "The mirror image is destroyed!" ), true );
+}
+
+void Battle::Interface::redrawSummonDeparture( Unit & unit )
+{
+    if ( unit.isSolmyr() ) {
+        setStatus( _( "Solmyr returns to his lamp" ), true );
+    }
+    _fadeOutUnits( { &unit } );
+}
+
+void Battle::Interface::_fadeOutUnits( const std::vector<Unit *> & units )
+{
     // Reset the delay to wait till the next frame if is not already waiting.
     if ( !Game::isDelayNeeded( { Game::DelayType::BATTLE_FRAME_DELAY } ) ) {
         Game::AnimateResetDelay( Game::DelayType::BATTLE_FRAME_DELAY );
@@ -6839,7 +7371,7 @@ void Battle::Interface::RedrawActionRemoveMirrorImage( const std::vector<Unit *>
 
         if ( Game::validateAnimationDelay( Game::DelayType::BATTLE_FRAME_DELAY ) ) {
             const uint8_t alpha = frameId * alphaStep;
-            for ( Unit * unit : mirrorImages ) {
+            for ( Unit * unit : units ) {
                 if ( unit != nullptr ) {
                     unit->SetCustomAlpha( alpha );
                 }
@@ -6850,7 +7382,6 @@ void Battle::Interface::RedrawActionRemoveMirrorImage( const std::vector<Unit *>
             --frameId;
         }
     }
-    setStatus( _( "The mirror image is destroyed!" ), true );
 }
 
 void Battle::Interface::RedrawTargetsWithFrameAnimation( const int32_t dst, const TargetsInfo & targets, const int icn, const int m82, int repeatCount /* = 0 */ )
@@ -7415,23 +7946,27 @@ bool Battle::PopupDamageInfo::_setDamageInfoBase( const Unit * defender )
     return true;
 }
 
-void Battle::PopupDamageInfo::setAttackInfo( const Unit * attacker, const Unit * defender )
+void Battle::PopupDamageInfo::setAttackInfo( const Unit * attacker, const Unit * defender, const AttackType type )
 {
+    if ( type != _attackType ) {
+        _attackType = type;
+        _defender = nullptr;
+    }
     if ( attacker == nullptr || !_setDamageInfoBase( defender ) ) {
         return;
     }
 
     if ( attacker->Modes( SP_BLESS ) ) {
-        _maxDamage = attacker->CalculateMaxDamage( *defender );
+        _maxDamage = attacker->CalculateMaxDamage( *defender, type );
         _minDamage = _maxDamage;
     }
     else if ( attacker->Modes( SP_CURSE ) ) {
-        _minDamage = attacker->CalculateMinDamage( *defender );
+        _minDamage = attacker->CalculateMinDamage( *defender, type );
         _maxDamage = _minDamage;
     }
     else {
-        _minDamage = attacker->CalculateMinDamage( *defender );
-        _maxDamage = attacker->CalculateMaxDamage( *defender );
+        _minDamage = attacker->CalculateMinDamage( *defender, type );
+        _maxDamage = attacker->CalculateMaxDamage( *defender, type );
     }
 
     _makeDamageImage();

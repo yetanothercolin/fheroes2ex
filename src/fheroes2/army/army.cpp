@@ -55,6 +55,7 @@
 #include "race.h"
 #include "rand.h"
 #include "resource.h"
+#include "scenario_rules.h"
 #include "save_format_version.h"
 #include "screen.h"
 #include "serialize.h"
@@ -123,6 +124,10 @@ namespace
 
     std::pair<uint32_t, uint32_t> getNumberOfMonstersInStartingArmy( const Monster & monster )
     {
+        const auto * rule = fheroes2ex::ScenarioRules::get().unitOverride( monster.GetID() );
+        if ( rule && rule->startingArmy ) {
+            return { rule->startingArmy->minimum, rule->startingArmy->maximum };
+        }
         switch ( monster.GetMonsterLevel() ) {
         case 1:
             switch ( monster.GetID() ) {
@@ -1293,6 +1298,8 @@ double Army::GetStrength() const
     double result = 0;
 
     const uint32_t heroArchery = ( commander != nullptr ) ? commander->GetSecondarySkillValue( Skill::Secondary::ARCHERY ) : 0;
+    const uint32_t heroOffense = commander ? commander->GetSecondarySkillValue( Skill::Secondary::OFFENSE ) : 0;
+    const uint32_t heroArmorer = commander ? commander->GetSecondarySkillValue( Skill::Secondary::ARMORER ) : 0;
 
     const int bonusAttack = ( commander ? commander->GetAttack() : 0 );
     const int bonusDefense = ( commander ? commander->GetDefense() : 0 );
@@ -1310,11 +1317,15 @@ double Army::GetStrength() const
 
         troopsExist = true;
 
-        double strength = troop->GetStrengthWithBonus( bonusAttack, bonusDefense );
+        const auto * profile = commander ? commander->getHeroClass() : nullptr;
+        const auto classBonus = profile ? profile->armyBonus( *troop ) : fheroes2ex::HeroClass::ArmyBonus{};
+        double strength = troop->GetStrengthWithBonus( bonusAttack + classBonus.attack, bonusDefense + classBonus.defense );
 
         if ( heroArchery > 0 && troop->isArchers() ) {
             strength *= sqrt( 1 + static_cast<double>( heroArchery ) / 100 );
         }
+        if ( heroOffense > 0 && !troop->isArchers() ) strength *= sqrt( 1 + heroOffense / 100.0 );
+        if ( heroArmorer > 0 ) strength /= sqrt( 1 - heroArmorer / 100.0 );
 
         if ( troop->isAffectedByMorale() ) {
             strength *= 1 + ( ( armyMorale < 0 ) ? armyMorale / 12.0 : armyMorale / 24.0 );
@@ -1327,6 +1338,7 @@ double Army::GetStrength() const
 
     if ( commander != nullptr && troopsExist ) {
         result += commander->GetMagicStrategicValue( result );
+        result *= commander->getArmyStrengthMultiplier();
     }
 
     return result;
@@ -1684,8 +1696,20 @@ NeutralMonsterJoiningCondition Army::GetJoinSolution( const Heroes & hero, const
         }
     }
 
-    // Neutral monsters don't care about hero's stats. Ignoring hero's stats makes hero's army strength be smaller in eyes of neutrals and they won't join so often.
-    const double armyStrengthRatio = Troops( hero.GetArmy().getTroops() ).GetStrength() / troop.GetStrength();
+    // Matching wandering creatures recognize their sword before the general fear check.
+    if ( ( ( troop.GetID() == Monster::PHOENIX && hero.hasArtifact( Artifact::ARMAGEDDONS_BLADE ) )
+           || ( troop.GetID() == Monster::FROST_WYRM && fheroes2ex::ScenarioRules::get().isUnitEnabled( Monster::FROST_WYRM )
+                && hero.hasArtifact( Artifact::SWORD_OF_FROST ) ) )
+         && hero.GetArmy().CanJoinTroop( troop ) && !hero.GetBagArtifacts().isArtifactCursePresent( fheroes2::ArtifactCurseType::NO_JOINING_ARMIES ) ) {
+        return { NeutralMonsterJoiningCondition::Reason::Free, troop.GetCount(), nullptr, nullptr };
+    }
+
+    // Ordinary hero stats remain excluded. Ultimate swords have their own fear bonus.
+    const double fear = hero.getArmyStrengthMultiplier();
+    const double armyStrengthRatio = Troops( hero.GetArmy().getTroops() ).GetStrength() * fear / troop.GetStrength();
+    if ( fear > 1 && armyStrengthRatio > 5 && !hero.isControlAI() ) {
+        return { NeutralMonsterJoiningCondition::Reason::RunAway, 0, nullptr, nullptr };
+    }
 
     const bool canJoin = [&hero, &tile, &troop, armyStrengthRatio]() {
         if ( armyStrengthRatio <= 2 ) {
@@ -1728,6 +1752,24 @@ NeutralMonsterJoiningCondition Army::GetJoinSolution( const Heroes & hero, const
     }
 
     return { NeutralMonsterJoiningCondition::Reason::None, 0, nullptr, nullptr };
+}
+
+std::string Army::getMonsterFleeingMessage( const Heroes & hero, const Troop & troop )
+{
+    const bool blade = hero.hasArtifact( Artifact::ARMAGEDDONS_BLADE );
+    const bool frost = hero.hasArtifact( Artifact::SWORD_OF_FROST );
+    std::string message;
+    if ( frost && ( !blade || Rand::Get( 0, 1 ) == 0 ) ) {
+        message = _( "As the grave shadow of the Sword of Frost's biting chill dawns upon them, the %{monster} attempt desperately to flee.\nDo you wish to pursue them?" );
+    }
+    else if ( blade ) {
+        message = _( "The %{monster} cannot help but supplicate themselves in awe in the light of Armageddon's Blade. Fearing what's to come, they plead for mercy.\nDo you wish to pursue them?" );
+    }
+    else {
+        message = _( "The %{monster}, awed by the power of your forces, begin to scatter.\nDo you wish to pursue them?" );
+    }
+    StringReplaceWithLowercase( message, "%{monster}", troop.GetMultiName() );
+    return message;
 }
 
 bool Army::WeakestTroop( const Troop * t1, const Troop * t2 )

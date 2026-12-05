@@ -27,6 +27,7 @@
 #include <array>
 #include <cassert>
 #include <iterator>
+#include <limits>
 #include <sstream>
 
 #include "ai_planner.h"
@@ -35,6 +36,7 @@
 #include "audio_manager.h"
 #include "battle_board.h"
 #include "battle_tower.h"
+#include "building_trade.h"
 #include "castle_building_info.h"
 #include "dialog.h"
 #include "difficulty.h"
@@ -64,6 +66,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "save_format_version.h"
+#include "scenario_rules.h"
 #include "screen.h"
 #include "serialize.h"
 #include "settings.h"
@@ -640,12 +643,13 @@ int Castle::getBuildingValue() const
     return value;
 }
 
-Troops Castle::getAvailableArmy( Funds potentialBudget ) const
+Troops Castle::getAvailableArmy( Funds potentialBudget, const bool includeDefenseOnlyRecruitment ) const
 {
     Troops reinforcement( _army.getTroops() );
     for ( uint32_t dw = DWELLING_MONSTER6; dw >= DWELLING_MONSTER1; dw >>= 1 ) {
         if ( isBuild( dw ) ) {
             const Monster monster( _race, GetActualDwelling( dw ) );
+            if ( !includeDefenseOnlyRecruitment && monster.isAIRecruitmentDeferred() ) continue;
             const uint32_t available = getMonstersInDwelling( dw );
 
             uint32_t couldRecruit = potentialBudget.getLowestQuotient( monster.GetCost() );
@@ -668,7 +672,7 @@ void Castle::fixFrenchCharactersInName()
 
 double Castle::getArmyRecruitmentValue() const
 {
-    return getAvailableArmy( GetKingdom().GetFunds() ).GetStrength();
+    return getAvailableArmy( GetKingdom().GetFunds(), false ).GetStrength();
 }
 
 double Castle::getVisitValue( const Heroes & hero ) const
@@ -725,7 +729,7 @@ double Castle::getVisitValue( const Heroes & hero ) const
 
     const double upgradeStrength = futureArmy.GetStrength() - heroArmyStrength;
 
-    return spellValue + upgradeStrength + futureArmy.getReinforcementValue( getAvailableArmy( potentialFunds ) );
+    return spellValue + upgradeStrength + futureArmy.getReinforcementValue( getAvailableArmy( potentialFunds, false ) );
 }
 
 bool Castle::_isExactBuildingBuilt( const uint32_t buildingToCheck ) const
@@ -968,8 +972,11 @@ int Castle::GetLevelMageGuild() const
     return 0;
 }
 
-const char * Castle::GetStringBuilding( const uint32_t buildingType, const int race )
+const char * Castle::GetStringBuilding( const uint32_t buildingType, const int race, const bool gildedStatue )
 {
+    if ( buildingType == BUILD_STATUE && gildedStatue ) {
+        return _( "Gilded Statue" );
+    }
     return fheroes2::getBuildingName( race, static_cast<BuildingType>( buildingType ) );
 }
 
@@ -1022,7 +1029,46 @@ Heroes * Castle::RecruitHero( Heroes * hero )
     return hero;
 }
 
-bool Castle::RecruitMonster( const Troop & troop, bool showDialog )
+bool Castle::CanRerollHero( const Heroes * hero, std::string * message ) const
+{
+    const auto denied = [&]( const char * text ) {
+        if ( message ) *message = text;
+        return false;
+    };
+    if ( !isCastle() ) return denied( _( "Build a castle to recruit heroes." ) );
+    if ( !hero || !hero->isAvailableForHire() ) return denied( _( "This hero is unavailable." ) );
+    if ( !AllowBuyHero( message ) ) return false;
+    if ( hero->Modes( Heroes::NOTDISMISS ) ) return denied( _( "This hero cannot be dismissed." ) );
+
+    const int32_t entrance = GetIndex();
+    const Maps::Tile & from = world.getTile( entrance );
+    const uint32_t movement = hero->Modes( Heroes::SAVEMP ) ? hero->GetMovePoints() : hero->GetMaxMovePoints( false );
+    const uint32_t penalty = from.isRoad() ? Maps::Ground::roadPenalty
+                                          : Maps::Ground::GetPenalty( from, hero->getEffectiveSecondarySkillLevel( Skill::Secondary::PATHFINDING ) );
+    if ( movement < penalty ) return denied( _( "This hero lacks the movement points to leave town." ) );
+
+    for ( const int direction : Direction::allNeighboringDirections ) {
+        if ( !Maps::isValidDirection( entrance, direction ) || !from.isPassableTo( direction ) ) continue;
+        const int32_t index = Maps::GetDirectionIndex( entrance, direction );
+        const Maps::Tile & to = world.getTile( index );
+        const auto object = to.getMainObjectType();
+        if ( to.isWater() || object == MP2::OBJ_HERO || MP2::isPickupObject( object ) || MP2::isInGameActionObject( object, false )
+             || !to.isPassableFrom( Direction::Reflect( direction ), false, true, GetColor() ) || !Maps::getMonstersProtectingTile( index ).empty() ) continue;
+        return true;
+    }
+    return denied( _( "This hero needs a clear adjacent square to leave town." ) );
+}
+
+bool Castle::RerollHero( Heroes * hero )
+{
+    if ( !CanRerollHero( hero ) || !RecruitHero( hero ) ) return false;
+    // Recruitment replaces the occupied offer before dismissal makes this hero
+    // available again. No movement animation or adventure interaction is needed.
+    hero->Dismiss( 0 );
+    return true;
+}
+
+bool Castle::RecruitMonster( const Troop & troop, bool showDialog, const fheroes2::BuildingTrade * trade )
 {
     if ( !troop.isValid() )
         return false;
@@ -1067,7 +1113,9 @@ bool Castle::RecruitMonster( const Troop & troop, bool showDialog )
     const Funds paymentCosts = troop.GetTotalCost();
     Kingdom & kingdom = GetKingdom();
 
-    if ( !kingdom.AllowPayment( paymentCosts ) ) {
+    if ( trade != nullptr ? count != troop.GetCount() || troop.GetRace() != _race || !isBuild( troop.GetDwelling() )
+                               || !trade->validForPayment( kingdom, paymentCosts )
+                         : !kingdom.AllowPayment( paymentCosts ) ) {
         return false;
     }
 
@@ -1082,7 +1130,14 @@ bool Castle::RecruitMonster( const Troop & troop, bool showDialog )
         }
     }
 
-    kingdom.OddFundsResource( paymentCosts );
+    if ( trade != nullptr ) {
+        const bool paid = trade->pay( kingdom, paymentCosts );
+        assert( paid );
+        (void)paid;
+    }
+    else {
+        kingdom.OddFundsResource( paymentCosts );
+    }
     _dwelling[dwellingIndex] -= count;
 
     DEBUG_LOG( DBG_GAME, DBG_TRACE, _name << " recruit: " << troop.GetMultiName() << "(" << count << ")" )
@@ -1134,13 +1189,34 @@ uint32_t Castle::getMonstersInDwelling( const uint32_t buildingType ) const
     return 0;
 }
 
-BuildingStatus Castle::CheckBuyBuilding( const uint32_t build ) const
+uint32_t Castle::getGildedStatueRequirements( const int race )
 {
-    if ( build & _constructedBuildings ) {
+    uint32_t requirements = BUILD_STATUE | BUILD_THIEVESGUILD | BUILD_WELL | BUILD_WEL2 | BUILD_MAGEGUILD1 | BUILD_SPEC | BUILD_MARKETPLACE;
+    if ( race != Race::NECR ) {
+        requirements |= BUILD_TAVERN;
+    }
+    return requirements;
+}
+
+Funds Castle::getBuildingPurchaseCost( const uint32_t buildingType, const bool gildedStatue ) const
+{
+    if ( buildingType == BUILD_STATUE && gildedStatue ) {
+        return Funds( Cost{ 2000, 0, 0, 5, 0, 0, 0 } );
+    }
+    return PaymentConditions::BuyBuilding( _race, buildingType );
+}
+
+BuildingStatus Castle::CheckBuyBuilding( const uint32_t build, const bool gildedStatue ) const
+{
+    if ( gildedStatue ? hasGildedStatue() && build == BUILD_STATUE : ( build & _constructedBuildings ) != 0 ) {
         return BuildingStatus::ALREADY_BUILT;
     }
 
-    if ( _disabledBuildings & build ) {
+    if ( gildedStatue && ( build != BUILD_STATUE || !fheroes2ex::ScenarioRules::get().gildedStatueEnabled() ) ) {
+        return BuildingStatus::BUILD_DISABLE;
+    }
+
+    if ( ( _disabledBuildings & build ) || fheroes2ex::ScenarioRules::get().isBuildingBanned( _race, build ) ) {
         return BuildingStatus::BUILD_DISABLE;
     }
 
@@ -1218,7 +1294,7 @@ BuildingStatus Castle::CheckBuyBuilding( const uint32_t build ) const
         break;
     }
 
-    const uint32_t requirement = fheroes2::getBuildingRequirement( _race, static_cast<BuildingType>( build ) );
+    const uint32_t requirement = gildedStatue ? getGildedStatueRequirements( _race ) : fheroes2::getBuildingRequirement( _race, static_cast<BuildingType>( build ) );
 
     for ( uint32_t itr = 0x00000001; itr; itr <<= 1 ) {
         if ( ( requirement & itr ) && !( _constructedBuildings & itr ) ) {
@@ -1226,7 +1302,7 @@ BuildingStatus Castle::CheckBuyBuilding( const uint32_t build ) const
         }
     }
 
-    if ( !GetKingdom().AllowPayment( PaymentConditions::BuyBuilding( _race, build ) ) ) {
+    if ( !GetKingdom().AllowPayment( getBuildingPurchaseCost( build, gildedStatue ) ) ) {
         return BuildingStatus::LACK_RESOURCES;
     }
 
@@ -1241,11 +1317,18 @@ BuildingStatus Castle::GetAllBuildingStatus( const Castle & castle )
         return BuildingStatus::NEED_CASTLE;
 
     const uint32_t rest = ~castle._constructedBuildings;
+    const auto gildedStatus = castle.CheckBuyBuilding( BUILD_STATUE, true );
+    if ( gildedStatus == BuildingStatus::ALLOW_BUILD ) {
+        return gildedStatus;
+    }
 
     for ( uint32_t itr = 0x00000001; itr; itr <<= 1 )
         if ( ( rest & itr ) && ( BuildingStatus::ALLOW_BUILD == castle.CheckBuyBuilding( itr ) ) )
             return BuildingStatus::ALLOW_BUILD;
 
+    if ( gildedStatus == BuildingStatus::LACK_RESOURCES ) {
+        return gildedStatus;
+    }
     for ( uint32_t itr = 0x00000001; itr; itr <<= 1 )
         if ( ( rest & itr ) && ( BuildingStatus::LACK_RESOURCES == castle.CheckBuyBuilding( itr ) ) )
             return BuildingStatus::LACK_RESOURCES;
@@ -1257,15 +1340,51 @@ BuildingStatus Castle::GetAllBuildingStatus( const Castle & castle )
     return BuildingStatus::UNKNOWN_COND;
 }
 
-bool Castle::BuyBuilding( const uint32_t buildingType )
+bool Castle::BuyBuildingWithTrade( const uint32_t buildingType, const fheroes2::BuildingTrade & trade, const bool gildedStatue )
 {
-    if ( !AllowBuyBuilding( buildingType ) ) {
+    auto & kingdom = GetKingdom();
+    const BuildingStatus status = CheckBuyBuilding( buildingType, gildedStatue );
+    if ( ( status != BuildingStatus::LACK_RESOURCES && status != BuildingStatus::ALLOW_BUILD ) || !trade.complete()
+         || !( trade.initialFunds() == kingdom.GetFunds() ) || !( trade.cost() == getBuildingPurchaseCost( buildingType, gildedStatue ) )
+         || trade.markets() != fheroes2::getMarketplaceCount( kingdom ) ) {
+        return false;
+    }
+    const Funds after = trade.finalFunds();
+    const Funds cost = trade.cost();
+    bool overflow = false;
+    Resource::forEach( Resource::ALL, [&]( const int resource ) {
+        overflow = overflow || after.Get( resource ) < 0
+                   || static_cast<int64_t>( after.Get( resource ) ) + cost.Get( resource ) > std::numeric_limits<int32_t>::max();
+    } );
+    if ( overflow ) {
+        return false;
+    }
+    // No event processing between validation, exchanges and construction. A stale or
+    // rejected quote never spends anything; all normal construction side effects remain.
+    kingdom.OddFundsResource( kingdom.GetFunds() );
+    kingdom.AddFundsResource( after + cost );
+    if ( BuyBuilding( buildingType, gildedStatue ) ) {
+        return true;
+    }
+    kingdom.OddFundsResource( kingdom.GetFunds() );
+    kingdom.AddFundsResource( trade.initialFunds() );
+    return false;
+}
+
+bool Castle::BuyBuilding( const uint32_t buildingType, const bool gildedStatue )
+{
+    if ( CheckBuyBuilding( buildingType, gildedStatue ) != BuildingStatus::ALLOW_BUILD ) {
         return false;
     }
 
-    GetKingdom().OddFundsResource( PaymentConditions::BuyBuilding( _race, buildingType ) );
+    GetKingdom().OddFundsResource( getBuildingPurchaseCost( buildingType, gildedStatue ) );
 
-    _constructedBuildings |= buildingType;
+    if ( gildedStatue ) {
+        SetModes( GILDED_STATUE_BUILT );
+    }
+    else {
+        _constructedBuildings |= buildingType;
+    }
 
     switch ( buildingType ) {
     case BUILD_CASTLE:
@@ -1319,7 +1438,7 @@ bool Castle::BuyBuilding( const uint32_t buildingType )
 
     ResetModes( ALLOW_TO_BUILD_TODAY );
 
-    DEBUG_LOG( DBG_GAME, DBG_INFO, _name << " build " << GetStringBuilding( buildingType, _race ) )
+    DEBUG_LOG( DBG_GAME, DBG_INFO, _name << " build " << GetStringBuilding( buildingType, _race, gildedStatue ) )
     return true;
 }
 
@@ -2139,9 +2258,9 @@ bool Castle::AllowBuyBoat( const bool checkPayment ) const
     return getTileIndexToPlaceBoat() >= 0;
 }
 
-bool Castle::BuyBoat() const
+bool Castle::BuyBoat( const fheroes2::BuildingTrade * trade ) const
 {
-    if ( !AllowBuyBoat( true ) ) {
+    if ( !AllowBuyBoat( trade == nullptr ) ) {
         return false;
     }
 
@@ -2153,13 +2272,22 @@ bool Castle::BuyBoat() const
         return false;
     }
 
+    Kingdom & kingdom = GetKingdom();
+    const Funds cost = PaymentConditions::BuyBoat();
+    if ( trade ) {
+        if ( !trade->pay( kingdom, cost ) ) {
+            return false;
+        }
+    }
+    else {
+        kingdom.OddFundsResource( cost );
+    }
+
+    world.getTile( index ).setBoat( Direction::RIGHT, kingdom.GetColor() );
+
     if ( isControlHuman() ) {
         AudioManager::PlaySound( M82::BUILDTWN );
     }
-
-    Kingdom & kingdom = GetKingdom();
-    kingdom.OddFundsResource( PaymentConditions::BuyBoat() );
-    world.getTile( index ).setBoat( Direction::RIGHT, kingdom.GetColor() );
 
     return true;
 }
@@ -2524,8 +2652,14 @@ IStreamBase & operator>>( IStreamBase & stream, AllCastles & castles )
     return stream;
 }
 
-std::string Castle::GetDescriptionBuilding( const uint32_t buildingType ) const
+std::string Castle::GetDescriptionBuilding( const uint32_t buildingType, const bool previewGildedStatue ) const
 {
+    if ( buildingType == BUILD_STATUE && ( previewGildedStatue || hasGildedStatue() ) ) {
+        std::string description = _( "The Gilded Statue produces %{count} gold per day." );
+        StringReplace( description, "%{count}", ProfitConditions::FromBuilding( BUILD_STATUE, _race, true ).gold );
+        return description;
+    }
+
     std::string res = fheroes2::getBuildingDescription( GetRace(), static_cast<BuildingType>( buildingType ) );
 
     switch ( buildingType ) {

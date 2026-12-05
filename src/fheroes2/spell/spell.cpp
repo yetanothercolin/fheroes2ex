@@ -34,7 +34,9 @@
 #include "monster.h"
 #include "race.h"
 #include "rand.h"
+#include "scenario_rules.h"
 #include "serialize.h"
+#include "skill.h"
 #include "translations.h"
 
 namespace
@@ -145,8 +147,62 @@ namespace
         { gettext_noop( "Random 3rd Level Spell" ), 0, 0, 0, 70, 0, gettext_noop( "Randomly selected 3rd level spell." ) },
         { gettext_noop( "Random 4th Level Spell" ), 0, 0, 0, 71, 0, gettext_noop( "Randomly selected 4th level spell." ) },
         { gettext_noop( "Random 5th Level Spell" ), 0, 0, 0, 72, 0, gettext_noop( "Randomly selected 5th level spell." ) },
-        { gettext_noop( "Petrification" ), 0, 0, 0, 66, 0,
-          gettext_noop( "Turns the affected creature into stone. A petrified creature receives half damage from a direct attack." ) },
+        { gettext_noop( "Petrify" ), 12, 0, 0, 66, 0,
+          gettext_noop( "Turns one enemy stack to stone for 3 rounds. Physical attacks deal half damage. Taking damage ends petrification." ) },
+        { gettext_noop( "Summon Genies" ), 30, 0, 0, 74, 1,
+          gettext_noop( "Summons Genies to fight until the battle ends." ) },
+        { gettext_noop( "Mass Stoneskin" ), 12, 0, 0, 75, 3, gettext_noop( "Gives all allied stacks +3 Defense." ) },
+        { gettext_noop( "Mass Bloodlust" ), 12, 0, 0, 76, 3, gettext_noop( "Gives all allied stacks +3 Attack for 3 rounds." ) },
+        { gettext_noop( "Scry" ), 3, 0, 0, 44, 0,
+          gettext_noop( "Shows the locations of mines, resources, artifacts, heroes, and towns. In unexplored areas, it shows only their locations. A Crystal Ball or "
+          "Expert Divination lets you view the entire map." ) },
+        { gettext_noop( "Clairvoyance" ), 6, 0, 0, 45, 0,
+          gettext_noop( "Grants +1 sight and reveals enemy hero details and nearby neutral armies' intentions until your next turn. A Crystal Ball grants these effects "
+          "while carried." ) },
+        { gettext_noop( "Summon Elementals" ), 30, 0, 0, 56, 0,
+          gettext_noop( "Teaches the Earth, Air, Fire, and Water Elemental summons. Choose an element in the spellbook to cast." ) },
+        { gettext_noop( "Set Guardian" ), 15, 0, 0, 52, 0,
+          gettext_noop( "Teaches the Earth, Air, Fire, and Water mine guardian spells. Choose an element in the spellbook to cast." ) },
+        { gettext_noop( "Resist Elements" ), 5, 0, 0, 80, 75,
+          gettext_noop( "Teaches Resist Fire, Water, Air, and Earth. Each reduces damage from its element's spells by 75% for one allied stack. Armageddon and Elemental "
+          "Storm are unaffected." ) },
+        { gettext_noop( "Resist Fire" ), 5, 0, 0, 77, 75,
+          gettext_noop( "Reduces Fireball and Fireblast damage to one allied stack by 75%." ) },
+        { gettext_noop( "Resist Water" ), 5, 0, 0, 78, 75,
+          gettext_noop( "Reduces Cold Ray and Cold Ring damage to one allied stack by 75%." ) },
+        { gettext_noop( "Resist Air" ), 5, 0, 0, 79, 75,
+          gettext_noop( "Reduces Lightning Bolt and Chain Lightning damage to one allied stack by 75%." ) },
+        { gettext_noop( "Resist Earth" ), 5, 0, 0, 80, 75,
+          gettext_noop( "Reduces Meteor Shower and Implosion damage to one allied stack by 75%." ) },
+        { gettext_noop( "Implosion" ), 20, 0, 0, 81, 75,
+          gettext_noop( "Crushes one enemy stack for severe earth damage." ) },
+        { gettext_noop( "Disjunction" ), 15, 0, 0, 82, 0,
+          gettext_noop( "Removes one stack's magic resistance and spell damage reduction for the rest of battle. Dispels Anti-Magic, elemental wards, Stoneskin, "
+          "Steelskin, Shield, and Regeneration. Spell immunities remain." ) },
+        { gettext_noop( "Summon Genie" ), 30, 0, 0, 74, 1,
+          gettext_noop( "Summons a powerful spell casting genie until the battle ends or after casting three spells." ) },
+        { gettext_noop( "Regeneration" ), 15, 0, 0, 83, 0,
+          gettext_noop( "Fully heals the top creature in one allied stack at the start of each round." ) },
+        { gettext_noop( "Doom" ), 15, 0, 0, 84, 30,
+          gettext_noop( "Deals death damage to one enemy stack and Dooms it for 3 rounds. The stack cannot heal, and its top creature loses up to 25% of its max HP each round." ) },
+        { gettext_noop( "Mass Resist Elements" ), 12, 0, 0, 80, 75,
+          gettext_noop( "Teaches Mass Resist Fire, Water, Air, and Earth. Each reduces damage from its element's spells by 75% for all allied stacks. Armageddon and "
+          "Elemental Storm are unaffected." ) },
+        { gettext_noop( "Mass Resist Fire" ), 12, 0, 0, 77, 75,
+          gettext_noop( "Reduces Fireball and Fireblast damage to all allied stacks by 75%." ) },
+        { gettext_noop( "Mass Resist Water" ), 12, 0, 0, 78, 75,
+          gettext_noop( "Reduces Cold Ray and Cold Ring damage to all allied stacks by 75%." ) },
+        { gettext_noop( "Mass Resist Air" ), 12, 0, 0, 79, 75,
+          gettext_noop( "Reduces Lightning Bolt and Chain Lightning damage to all allied stacks by 75%." ) },
+        { gettext_noop( "Mass Resist Earth" ), 12, 0, 0, 80, 75,
+          gettext_noop( "Reduces Meteor Shower and Implosion damage to all allied stacks by 75%." ) },
+        { gettext_noop( "Phantom Archer" ), 10, 0, 0, 85, 1,
+          gettext_noop( "Summons one stack of Phantom Archers. They fire up to two Magic Arrows per attack and vanish when out of shots." ) },
+        { gettext_noop( "Phantom Archers" ), 20, 0, 0, 86, 1,
+          gettext_noop( "Summons up to three stacks of Phantom Archers. You can have up to three active stacks, counting any already on the field." ) },
+        { gettext_noop( "Banish" ), 20, 0, 0, 87, 100,
+          gettext_noop( "Destroys a summoned enemy stack. Other enemy stacks are suspended for 3 rounds and cannot act or be targeted. Returning Elementals suffer "
+          "severe damage." ) },
     } };
 }
 
@@ -155,8 +211,66 @@ const char * Spell::GetName() const
     return _( spells[id].name );
 }
 
+Spell Spell::learningSpell() const
+{
+    return learningSpell( fheroes2ex::ScenarioRules::get() );
+}
+
+Spell Spell::learningSpell( const fheroes2ex::ScenarioRules & rules ) const
+{
+    const int group = ( id >= SUMMONEELEMENT && id <= SUMMONWELEMENT ) ? SUMMONELEMENTALS
+                      : ( id >= SETEGUARDIAN && id <= SETWGUARDIAN ) ? SETGUARDIAN
+                      : isElementalResistance() ? RESISTELEMENTS : isMassElementalResistance() ? MASSRESISTELEMENTS : id;
+    return group != id && rules.groupsSpellVariants( group ) ? Spell( group ) : *this;
+}
+
+std::vector<Spell> Spell::variants() const
+{
+    if ( id == SUMMONELEMENTALS ) {
+        return { Spell( SUMMONEELEMENT ), Spell( SUMMONAELEMENT ), Spell( SUMMONFELEMENT ), Spell( SUMMONWELEMENT ) };
+    }
+    if ( id == SETGUARDIAN ) {
+        return { Spell( SETEGUARDIAN ), Spell( SETAGUARDIAN ), Spell( SETFGUARDIAN ), Spell( SETWGUARDIAN ) };
+    }
+    if ( id == RESISTELEMENTS ) {
+        return { Spell( RESISTFIRE ), Spell( RESISTWATER ), Spell( RESISTAIR ), Spell( RESISTEARTH ) };
+    }
+    if ( id == MASSRESISTELEMENTS ) {
+        return { Spell( MASSRESISTFIRE ), Spell( MASSRESISTWATER ), Spell( MASSRESISTAIR ), Spell( MASSRESISTEARTH ) };
+    }
+    return {};
+}
+
+Spell Spell::resistanceSpell() const
+{
+    switch ( id ) {
+    case FIREBALL:
+    case FIREBLAST:
+        return RESISTFIRE;
+    case COLDRAY:
+    case COLDRING:
+        return RESISTWATER;
+    case LIGHTNINGBOLT:
+    case CHAINLIGHTNING:
+        return RESISTAIR;
+    case METEORSHOWER:
+    case IMPLOSION:
+        return RESISTEARTH;
+    default:
+        return NONE;
+    }
+}
+
 const char * Spell::GetDescription() const
 {
+    if ( fheroes2ex::ScenarioRules::get().spellOverride( id ).castleDefenseProtection.value_or( false ) ) {
+        if ( id == SHIELD ) {
+            return _( "Halves ranged damage to one allied stack, including damage from castle towers and ballistae." );
+        }
+        if ( id == MASSSHIELD ) {
+            return _( "Halves ranged damage to all allied stacks, including damage from castle towers and ballistae." );
+        }
+    }
     return _( spells[id].description );
 }
 
@@ -173,7 +287,44 @@ uint32_t Spell::minMovePoints() const
 uint32_t Spell::spellPoints( const HeroBase * hero ) const
 {
     if ( hero == nullptr ) {
-        return spells[id].spellPoints;
+        return fheroes2ex::ScenarioRules::get().spellOverride( id ).manaCost.value_or( spells[id].spellPoints );
+    }
+
+    const auto * profile = hero->getHeroClass();
+    const uint32_t baseCost = fheroes2ex::ScenarioRules::get().spellOverride( id ).manaCost.value_or( spells[id].spellPoints );
+    uint32_t classCost = profile ? profile->spellCost( id, baseCost ) : baseCost;
+    if ( classCost == 0 ) {
+        return 0;
+    }
+
+    const uint32_t armyReduction = isCombat() ? hero->getBattleSpellCostReduction() : 0;
+    const auto applyArmyReduction = [armyReduction]( const uint32_t cost ) { return cost > armyReduction ? cost - armyReduction : 1U; };
+
+    if ( isRestore() || isResurrect() ) {
+        const uint32_t discount = Skill::getHealingSpellCostReduction( hero->GetLevelSkill( Skill::Secondary::HEALING ) );
+        return applyArmyReduction( classCost * ( 100 - discount ) / 100 );
+    }
+
+    if ( hero->GetLevelSkill( Skill::Secondary::DIVINATION ) >= Skill::Level::ADVANCED ) {
+        switch ( id ) {
+        case VIEWMINES:
+        case VIEWRESOURCES:
+        case VIEWARTIFACTS:
+        case VIEWTOWNS:
+        case VIEWHEROES:
+        case VIEWALL:
+        case VISIONS:
+        case IDENTIFYHERO:
+        case SCRY:
+        case CLAIRVOYANCE:
+            classCost = std::max( 1U, classCost / 2 );
+            break;
+        default:
+            break;
+        }
+    }
+    if ( id == ARMAGEDDON && hero->hasEmpoweredArmageddon() ) {
+        return applyArmyReduction( std::max( 1U, classCost / 2 ) );
     }
 
     fheroes2::ArtifactBonusType type = fheroes2::ArtifactBonusType::NONE;
@@ -186,6 +337,11 @@ uint32_t Spell::spellPoints( const HeroBase * hero ) const
     case SUMMONAELEMENT:
     case SUMMONFELEMENT:
     case SUMMONWELEMENT:
+    case SUMMONGENIES:
+    case SUMMONGENIE:
+    case PHANTOMARCHER:
+    case PHANTOMARCHERS:
+    case BANISH:
         type = fheroes2::ArtifactBonusType::SUMMONING_SPELL_COST_REDUCTION_PERCENT;
         break;
     case CURSE:
@@ -200,10 +356,10 @@ uint32_t Spell::spellPoints( const HeroBase * hero ) const
     }
 
     if ( type == fheroes2::ArtifactBonusType::NONE ) {
-        return spells[id].spellPoints;
+        return applyArmyReduction( classCost );
     }
 
-    int32_t spellCost = spells[id].spellPoints;
+    int32_t spellCost = classCost;
 
     const std::vector<int32_t> spellReductionPercentage = hero->GetBagArtifacts().getTotalArtifactMultipliedPercent( type );
     for ( const int32_t value : spellReductionPercentage ) {
@@ -215,7 +371,7 @@ uint32_t Spell::spellPoints( const HeroBase * hero ) const
         return 1;
     }
 
-    return static_cast<uint32_t>( spellCost );
+    return applyArmyReduction( static_cast<uint32_t>( spellCost ) );
 }
 
 double Spell::getStrategicValue( const double armyStrength, const uint32_t currentSpellPoints, const int spellPower ) const
@@ -260,7 +416,7 @@ double Spell::getStrategicValue( const double armyStrength, const uint32_t curre
     if ( isSummon() ) {
         // Summoning spells can be effective only per single turn as a summoned stack of monster could be killed within the same turn.
         // Also if the opponent targets the army's monsters and kill all of them the battle would be lost for this hero.
-        return Monster( id ).GetMonsterStrength() * ExtraValue() * spellPower;
+        return Monster( *this ).GetMonsterStrength() * ExtraValue() * spellPower;
     }
 
     return armyStrength * 0.04 * amountModifier;
@@ -296,6 +452,13 @@ int Spell::Level() const
     case SUMMONBOAT:
     case VIEWARTIFACTS:
     case VISIONS:
+    case SCRY:
+    case RESISTELEMENTS:
+    case RESISTFIRE:
+    case RESISTWATER:
+    case RESISTAIR:
+    case RESISTEARTH:
+    case PHANTOMARCHER:
         return 2;
 
     case ANIMATEDEAD:
@@ -308,13 +471,21 @@ int Spell::Level() const
     case MASSBLESS:
     case MASSCURSE:
     case MASSDISPEL:
+    case MASSSTONESKIN:
+    case MASSBLOODLUST:
     case MASSHASTE:
     case PARALYZE:
     case TELEPORT:
 
     case IDENTIFYHERO:
+    case CLAIRVOYANCE:
     case VIEWHEROES:
     case VIEWTOWNS:
+    case MASSRESISTELEMENTS:
+    case MASSRESISTFIRE:
+    case MASSRESISTWATER:
+    case MASSRESISTAIR:
+    case MASSRESISTEARTH:
         return 3;
 
     case BERSERKER:
@@ -327,6 +498,9 @@ int Spell::Level() const
     case MASSSLOW:
     case METEORSHOWER:
     case RESURRECT:
+    case PETRIFY:
+    case DISJUNCTION:
+    case DOOM:
 
     case SETEGUARDIAN:
     case SETAGUARDIAN:
@@ -334,6 +508,9 @@ int Spell::Level() const
     case SETWGUARDIAN:
     case TOWNGATE:
     case VIEWALL:
+    case SETGUARDIAN:
+    case PHANTOMARCHERS:
+    case BANISH:
         return 4;
 
     case ARMAGEDDON:
@@ -344,6 +521,11 @@ int Spell::Level() const
     case SUMMONAELEMENT:
     case SUMMONFELEMENT:
     case SUMMONWELEMENT:
+    case SUMMONGENIES:
+    case SUMMONGENIE:
+    case SUMMONELEMENTALS:
+    case IMPLOSION:
+    case REGENERATION:
 
     case DIMENSIONDOOR:
     case TOWNPORTAL:
@@ -367,6 +549,9 @@ bool Spell::isCombat() const
     case VIEWHEROES:
     case VIEWALL:
     case IDENTIFYHERO:
+    case SCRY:
+    case CLAIRVOYANCE:
+    case SETGUARDIAN:
     case SUMMONBOAT:
     case DIMENSIONDOOR:
     case TOWNGATE:
@@ -417,7 +602,10 @@ uint32_t Spell::Damage() const
     case COLDRAY:
     case HOLYSHOUT:
     case DEATHRIPPLE:
-        return spells[id].extraValue;
+    case IMPLOSION:
+    case DOOM:
+    case BANISH:
+        return ExtraValue();
 
     default:
         break;
@@ -442,6 +630,23 @@ bool Spell::isMindInfluence() const
     return false;
 }
 
+bool Spell::isDisabling() const
+{
+    switch ( id ) {
+    case SLOW:
+    case MASSSLOW:
+    case BLIND:
+    case PARALYZE:
+    case PETRIFY:
+    case BANISH:
+    case BERSERKER:
+    case HYPNOTIZE:
+        return true;
+    default:
+        return false;
+    }
+}
+
 uint32_t Spell::IndexSprite() const
 {
     return spells[id].imageId;
@@ -452,7 +657,7 @@ uint32_t Spell::Restore() const
     switch ( id ) {
     case Spell::CURE:
     case Spell::MASSCURE:
-        return spells[id].extraValue;
+        return ExtraValue();
 
     default:
         break;
@@ -467,7 +672,7 @@ uint32_t Spell::Resurrect() const
     case Spell::ANIMATEDEAD:
     case Spell::RESURRECT:
     case Spell::RESURRECTTRUE:
-        return spells[id].extraValue;
+        return ExtraValue();
 
     default:
         break;
@@ -478,7 +683,7 @@ uint32_t Spell::Resurrect() const
 
 uint32_t Spell::ExtraValue() const
 {
-    return spells[id].extraValue;
+    return fheroes2ex::ScenarioRules::get().spellOverride( id ).powerMultiplier.value_or( spells[id].extraValue );
 }
 
 uint32_t Spell::weightForRace( const int race ) const
@@ -493,6 +698,7 @@ uint32_t Spell::weightForRace( const int race ) const
 
     case Spell::DEATHRIPPLE:
     case Spell::DEATHWAVE:
+    case Spell::DOOM:
         if ( race != Race::NECR ) {
             return 0;
         }
@@ -502,6 +708,7 @@ uint32_t Spell::weightForRace( const int race ) const
     case Spell::SUMMONAELEMENT:
     case Spell::SUMMONFELEMENT:
     case Spell::SUMMONWELEMENT:
+    case Spell::SUMMONGENIES:
     case Spell::TOWNPORTAL:
     case Spell::VISIONS:
     case Spell::HAUNT:
@@ -518,18 +725,28 @@ uint32_t Spell::weightForRace( const int race ) const
     return 10;
 }
 
-Spell Spell::getRandomSpell( const int level )
+bool Spell::isBuiltinOnly() const
+{
+    return ( id == SUMMONGENIE || id == PETRIFY ) && !fheroes2ex::ScenarioRules::get().isSpellEnabled( id );
+}
+
+Spell Spell::getRandomSpell( const int level, const Source source )
 {
     assert( level >= 1 && level <= 5 );
 
-    const std::vector<int32_t> validSpells = getAllSpellIdsSuitableForSpellBook( level );
-
-    assert( !validSpells.empty() );
+    auto validSpells = getAllSpellIdsSuitableForSpellBook( level );
+    const auto & rules = fheroes2ex::ScenarioRules::get();
+    validSpells.erase( std::remove_if( validSpells.begin(), validSpells.end(),
+                                       [&]( const int spell ) {
+                                           return !rules.isSpellAllowed( spell, source );
+                                       } ),
+                       validSpells.end() );
 
     return validSpells.empty() ? Spell::NONE : Spell( Rand::Get( validSpells ) );
 }
 
-std::vector<int32_t> Spell::getAllSpellIdsSuitableForSpellBook( const int spellLevel /* = -1 */, const std::set<int32_t> & spellsToExclude /* = {} */ )
+std::vector<int32_t> Spell::getAllSpellIdsSuitableForSpellBook( const int spellLevel /* = -1 */, const std::set<int32_t> & spellsToExclude /* = {} */,
+                                                              const bool forEditor /* = false */ )
 {
     if ( spellLevel < -1 || spellLevel == 0 || spellLevel > 5 ) {
         // Have you add a new spell level? Check your logic!
@@ -545,6 +762,16 @@ std::vector<int32_t> Spell::getAllSpellIdsSuitableForSpellBook( const int spellL
     }
 
     for ( int32_t spellId = NONE + 1; spellId < SPELL_COUNT; ++spellId ) {
+        if ( !forEditor && Spell( spellId ).isBuiltinOnly() ) {
+            continue;
+        }
+        if ( !forEditor && Spell( spellId ).learningSpell().GetID() != spellId ) {
+            continue;
+        }
+        if ( !forEditor && spellId >= PETRIFY
+             && fheroes2ex::ScenarioRules::get().isSpellBanned( spellId ) ) {
+            continue;
+        }
         if ( const int level = Spell( spellId ).Level(); ( spellLevel != -1 && level != spellLevel ) || level < 1 ) {
             continue;
         }
@@ -583,6 +810,7 @@ bool Spell::isAliveOnly() const
     case MASSCURSE:
     case DEATHRIPPLE:
     case DEATHWAVE:
+    case DOOM:
     case RESURRECT:
     case RESURRECTTRUE:
         return true;
@@ -605,6 +833,7 @@ bool Spell::isSingleTarget() const
     case HASTE:
     case SLOW:
     case BLIND:
+    case PETRIFY:
     case BLESS:
     case STONESKIN:
     case STEELSKIN:
@@ -622,6 +851,15 @@ bool Spell::isSingleTarget() const
     case ANIMATEDEAD:
     case MIRRORIMAGE:
     case SHIELD:
+    case IMPLOSION:
+    case DISJUNCTION:
+    case REGENERATION:
+    case DOOM:
+    case BANISH:
+    case RESISTFIRE:
+    case RESISTWATER:
+    case RESISTAIR:
+    case RESISTEARTH:
         return true;
 
     default:
@@ -660,6 +898,10 @@ bool Spell::isSummon() const
     case SUMMONAELEMENT:
     case SUMMONFELEMENT:
     case SUMMONWELEMENT:
+    case SUMMONGENIES:
+    case SUMMONGENIE:
+    case PHANTOMARCHER:
+    case PHANTOMARCHERS:
         return true;
 
     default:
@@ -688,6 +930,7 @@ bool Spell::isEffectDispel() const
 bool Spell::isApplyToAnyTroops() const
 {
     switch ( id ) {
+    case DISJUNCTION:
     case DISPEL:
     case MASSDISPEL:
         return true;
@@ -710,8 +953,13 @@ bool Spell::isApplyToFriends() const
     case STONESKIN:
     case DRAGONSLAYER:
     case STEELSKIN:
+    case REGENERATION:
     case ANIMATEDEAD:
     case ANTIMAGIC:
+    case RESISTFIRE:
+    case RESISTWATER:
+    case RESISTAIR:
+    case RESISTEARTH:
     case TELEPORT:
     case RESURRECT:
     case MIRRORIMAGE:
@@ -721,6 +969,12 @@ bool Spell::isApplyToFriends() const
     case MASSCURE:
     case MASSHASTE:
     case MASSSHIELD:
+    case MASSSTONESKIN:
+    case MASSRESISTFIRE:
+    case MASSRESISTWATER:
+    case MASSRESISTAIR:
+    case MASSRESISTEARTH:
+    case MASSBLOODLUST:
         return true;
 
     default:
@@ -739,6 +993,12 @@ bool Spell::isMassActions() const
     case MASSBLESS:
     case MASSCURSE:
     case MASSDISPEL:
+    case MASSSTONESKIN:
+    case MASSRESISTFIRE:
+    case MASSRESISTWATER:
+    case MASSRESISTAIR:
+    case MASSRESISTEARTH:
+    case MASSBLOODLUST:
     case MASSSHIELD:
         return true;
 
@@ -752,6 +1012,9 @@ bool Spell::isMassActions() const
 bool Spell::isApplyToEnemies() const
 {
     switch ( id ) {
+    case IMPLOSION:
+    case DOOM:
+    case BANISH:
     case MASSSLOW:
     case MASSCURSE:
 
@@ -759,6 +1022,7 @@ bool Spell::isApplyToEnemies() const
     case ARROW:
     case SLOW:
     case BLIND:
+    case PETRIFY:
     case COLDRAY:
     case DISRUPTINGRAY:
     case LIGHTNINGBOLT:

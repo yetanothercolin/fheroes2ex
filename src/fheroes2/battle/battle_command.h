@@ -47,12 +47,18 @@ namespace Battle
         SURRENDER,
         SKIP,
         TOGGLE_AUTO_COMBAT,
-        QUICK_COMBAT
+        QUICK_COMBAT,
+        UNIT_SPELLCAST,
+        AREA_SHOT,
+        SOLMYR_SPELLCAST
     };
 
     class Command final : public std::vector<int>
     {
     public:
+        static constexpr std::integral_constant<CommandType, CommandType::UNIT_SPELLCAST> UNIT_SPELLCAST{};
+        static constexpr std::integral_constant<CommandType, CommandType::AREA_SHOT> AREA_SHOT{};
+        static constexpr std::integral_constant<CommandType, CommandType::SOLMYR_SPELLCAST> SOLMYR_SPELLCAST{};
         static constexpr std::integral_constant<CommandType, CommandType::MOVE> MOVE{};
         static constexpr std::integral_constant<CommandType, CommandType::ATTACK> ATTACK{};
         static constexpr std::integral_constant<CommandType, CommandType::SPELLCAST> SPELLCAST{};
@@ -69,7 +75,15 @@ namespace Battle
         explicit Command( std::integral_constant<CommandType, cmd> /* tag */, const Types... params )
             : _type( cmd )
         {
-            if constexpr ( cmd == CommandType::MOVE ) {
+            if constexpr ( cmd == CommandType::AREA_SHOT || cmd == CommandType::SOLMYR_SPELLCAST ) {
+                // Shooter UID, empty target cell index.
+                static_assert( sizeof...( params ) == 2 );
+            }
+            else if constexpr ( cmd == CommandType::UNIT_SPELLCAST ) {
+                // Caster UID, allied target UID, optional explicit Protect destination.
+                static_assert( sizeof...( params ) == 2 || sizeof...( params ) == 3 );
+            }
+            else if constexpr ( cmd == CommandType::MOVE ) {
                 // UID, cell index
                 static_assert( sizeof...( params ) == 2 );
             }

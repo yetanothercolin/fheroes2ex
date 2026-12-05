@@ -23,13 +23,14 @@ cmake_policy(SET CMP0074 NEW)
 
 file(STRINGS ${CMAKE_SOURCE_DIR}/version.txt FHEROES2_VERSION LIMIT_COUNT 1 REGEX "^[0-9]+\.[0-9]+\.[0-9]+$")
 
-project(fheroes2 VERSION ${FHEROES2_VERSION} LANGUAGES C CXX)
+project(fheroes2ex VERSION ${FHEROES2_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(CMakeDependentOption)
 include(GNUInstallDirs)
+include(CTest)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
@@ -70,6 +71,22 @@ endif(ENABLE_IMAGE)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
 add_subdirectory(src)
+
+# Ship reusable rulesets beside CLI builds and in the app bundle.
+add_custom_target(fheroes2ex_rulesets ALL
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/rulesets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/rulesets
+)
+add_dependencies(fheroes2 fheroes2ex_rulesets)
+if(TARGET fheroes2ex_rules_tests)
+    add_dependencies(fheroes2ex_rules_tests fheroes2ex_rulesets)
+    add_dependencies(fheroes2ex_wasting_animation_tests fheroes2ex_rulesets)
+endif()
+if(MACOS_APP_BUNDLE)
+    add_custom_target(app_bundle_rulesets ALL
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/rulesets ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.app/Contents/Resources/rulesets
+        DEPENDS fheroes2
+    )
+endif()
 
 #
 # Translation files
@@ -126,6 +143,7 @@ endif(MACOS_APP_BUNDLE)
 # Installation of auxiliary files
 #
 if(NOT MACOS_APP_BUNDLE)
+	install(DIRECTORY rulesets/ DESTINATION ${FHEROES2_DATA}/rulesets FILES_MATCHING PATTERN "*.yaml" PATTERN "*.yml")
 	install(
 		DIRECTORY files/data/
 		DESTINATION ${FHEROES2_DATA}/files/data

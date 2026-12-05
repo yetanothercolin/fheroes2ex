@@ -26,18 +26,23 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <optional>
 #include <utility>
 
 #include "army_troop.h"
 #include "audio_manager.h"
+#include "building_trade.h"
 #include "castle.h"
 #include "castle_building_info.h"
 #include "cursor.h"
 #include "dialog.h"
+#include "dialog_building_trade.h"
 #include "game_assets.h"
 #include "game_static.h"
 #include "icn.h"
+#include "image_palette.h"
 #include "localevent.h"
+#include "kingdom.h"
 #include "m82.h"
 #include "maps_fileinfo.h"
 #include "monster.h"
@@ -46,6 +51,7 @@
 #include "profit.h"
 #include "race.h"
 #include "resource.h"
+#include "scenario_rules.h"
 #include "screen.h"
 #include "settings.h"
 #include "statusbar.h"
@@ -58,6 +64,24 @@
 
 namespace
 {
+    const fheroes2::Sprite & getTradeableBuildingNameBackground()
+    {
+        static const fheroes2::Sprite background = []() {
+            fheroes2::Sprite sprite( Assets::getImage( ICN::CASLXTRA, 2 ) );
+            const auto palette = fheroes2::getNormalizedRGBGamePalette();
+            for ( int32_t i = 0; i < sprite.width() * sprite.height(); ++i ) {
+                const auto color = palette[sprite.image()[i]];
+                if ( color.r > color.g * 3 && color.r > color.b * 3 ) {
+                    // Shift the red strip to blue, preserving its shading and frame.
+                    const uint8_t blue = static_cast<uint8_t>( std::min( 255, color.r * 4 / 3 ) );
+                    sprite.image()[i] = fheroes2::GetColorId( color.b, static_cast<uint8_t>( blue * 2 / 5 ), blue );
+                }
+            }
+            return sprite;
+        }();
+        return background;
+    }
+
     fheroes2::Point GetFlagOffset( int race )
     {
         switch ( race ) {
@@ -204,14 +228,14 @@ Funds BuildingInfo::GetCost( const uint32_t buildingType, const int race )
 {
     for ( const auto & info : buildingStats ) {
         if ( buildingType == info.type && ( ( info.allowedRaces & race ) != 0 ) ) {
-            return Funds{ info.cost };
+            return fheroes2ex::ScenarioRules::get().buildingCost( race, buildingType, Funds{ info.cost } );
         }
     }
 
     return {};
 }
 
-BuildingInfo::BuildingInfo( const Castle & c, const BuildingType b )
+BuildingInfo::BuildingInfo( Castle & c, const BuildingType b )
     : castle( c )
     , _buildingType( b )
     , area( 0, 0, 135, 70 )
@@ -221,19 +245,21 @@ BuildingInfo::BuildingInfo( const Castle & c, const BuildingType b )
         _buildingType = castle.GetActualDwelling( b );
 
     _buildingType = castle.isBuild( b ) ? castle.GetUpgradeBuilding( b ) : b;
+    _gildedStatue = b == BUILD_STATUE && castle.isBuild( BUILD_STATUE )
+                    && ( castle.hasGildedStatue() || fheroes2ex::ScenarioRules::get().gildedStatueEnabled() );
 
     if ( BUILD_TAVERN == _buildingType && Race::NECR == castle.GetRace() ) {
         const GameVersion version = Settings::Get().getCurrentMapInfo().version;
         _buildingType = ( version == GameVersion::PRICE_OF_LOYALTY || version == GameVersion::RESURRECTION ) ? BUILD_SHRINE : BUILD_NOTHING;
     }
 
-    _status = castle.CheckBuyBuilding( _buildingType );
+    refreshStatus();
 
     // generate description
     if ( _status == BuildingStatus::BUILD_DISABLE || _status == BuildingStatus::SHIPYARD_NOT_ALLOWED )
         description = GetConditionDescription();
     else {
-        description = getBuildingDescription( castle.GetRace(), _buildingType );
+        description = _gildedStatue ? castle.GetDescriptionBuilding( _buildingType, true ) : getBuildingDescription( castle.GetRace(), _buildingType );
     }
 
     // fix area for captain
@@ -312,6 +338,17 @@ std::string BuildingInfo::getBuildingDescription( const int race, const uint32_t
     }
 
     return description;
+}
+
+void BuildingInfo::refreshStatus()
+{
+    _status = castle.CheckBuyBuilding( _buildingType, _gildedStatue );
+    _canTrade = false;
+    if ( _status == BuildingStatus::LACK_RESOURCES ) {
+        fheroes2::BuildingTrade quote( castle.GetKingdom().GetFunds(), castle.getBuildingPurchaseCost( _buildingType, _gildedStatue ),
+                                      fheroes2::getMarketplaceCount( castle.GetKingdom() ) );
+        _canTrade = quote.autoAssign( false );
+    }
 }
 
 void BuildingInfo::RedrawCaptain() const
@@ -398,7 +435,7 @@ void BuildingInfo::Redraw() const
             fheroes2::Blit( spriteDeny, display, area.x + buildingFrame.width() - 5 + 1 - spriteDeny.width(), area.y + 58 - 2 - spriteDeny.height() );
         }
 
-        const fheroes2::Sprite & textBackground = Assets::getImage( ICN::CASLXTRA, 2 );
+        const fheroes2::Sprite & textBackground = _canTrade ? getTradeableBuildingNameBackground() : Assets::getImage( ICN::CASLXTRA, 2 );
         fheroes2::Copy( textBackground, 0, 0, display, area.x, area.y + 58, textBackground.width(), textBackground.height() );
     }
     else {
@@ -406,14 +443,14 @@ void BuildingInfo::Redraw() const
         fheroes2::Copy( textBackground, 0, 0, display, area.x, area.y + 58, textBackground.width(), textBackground.height() );
     }
 
-    fheroes2::Text buildingName( Castle::GetStringBuilding( _buildingType, castle.GetRace() ), fheroes2::FontType::smallWhite() );
+    fheroes2::Text buildingName( GetName(), fheroes2::FontType::smallWhite() );
     buildingName.fitToOneRow( 125 );
     buildingName.draw( area.x + 68 - buildingName.width() / 2, area.y + 61, display );
 }
 
 const char * BuildingInfo::GetName() const
 {
-    return Castle::GetStringBuilding( _buildingType, castle.GetRace() );
+    return Castle::GetStringBuilding( _buildingType, castle.GetRace(), _gildedStatue );
 }
 
 bool BuildingInfo::QueueEventProcessing( fheroes2::ButtonBase & exitButton ) const
@@ -421,7 +458,8 @@ bool BuildingInfo::QueueEventProcessing( fheroes2::ButtonBase & exitButton ) con
     LocalEvent & le = LocalEvent::Get();
 
     if ( le.MouseClickLeft( area ) ) {
-        if ( _status == BuildingStatus::LACK_RESOURCES || _status == BuildingStatus::ALLOW_BUILD ) {
+        if ( _status == BuildingStatus::LACK_RESOURCES || _status == BuildingStatus::ALLOW_BUILD
+             || ( _gildedStatue && _status == BuildingStatus::REQUIRES_BUILD ) ) {
             const fheroes2::ButtonRestorer exitRestorer( exitButton );
             return DialogBuyBuilding( true );
         }
@@ -442,7 +480,7 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
 
     std::string extendedDescription = description;
 
-    if ( BuildingStatus::ALLOW_BUILD != _status ) {
+    if ( BuildingStatus::ALLOW_BUILD != _status && !_canTrade ) {
         const std::string & ext = GetConditionDescription();
         if ( !ext.empty() && ext != description ) {
             extendedDescription.append( "\n\n" );
@@ -456,7 +494,7 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
     std::string requirement;
 
     if ( _status != BuildingStatus::BUILD_DISABLE ) {
-        requirement = fheroes2::getBuildingRequirementString( castle.GetRace(), static_cast<BuildingType>( _buildingType ) );
+        requirement = fheroes2::getBuildingRequirementString( castle.GetRace(), static_cast<BuildingType>( _buildingType ), _gildedStatue );
     }
 
     const bool requirementsPresent = !requirement.empty();
@@ -471,7 +509,7 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
         requirementHeight = requirementTitle.height() + requirementText.height( fheroes2::boxAreaWidthPx ) + elementOffset;
     }
 
-    Resource::BoxSprite rbs( PaymentConditions::BuyBuilding( castle.GetRace(), _buildingType ), fheroes2::boxAreaWidthPx );
+    Resource::BoxSprite rbs( castle.getBuildingPurchaseCost( _buildingType, _gildedStatue ), fheroes2::boxAreaWidthPx );
 
     const fheroes2::Sprite & buildingFrame = Assets::getImage( ICN::BLDGXTRA, 0 );
 
@@ -533,11 +571,21 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
         return false;
     }
 
-    fheroes2::ButtonGroup buttonGroup( dialogRoi, Dialog::OK | Dialog::CANCEL );
+    fheroes2::ButtonGroup buttonGroup( dialogRoi, _canTrade ? 0 : Dialog::OK | Dialog::CANCEL );
+    if ( _canTrade ) {
+        const bool evil = Settings::Get().isEvilInterfaceEnabled();
+        fheroes2::Sprite released, pressed;
+        fheroes2::getTextAdaptedSprite( released, pressed, _( "TRADE" ), evil ? ICN::EMPTY_EVIL_BUTTON : ICN::EMPTY_GOOD_BUTTON,
+                                      evil ? ICN::STONEBAK_EVIL : ICN::STONEBAK );
+        buttonGroup.createButton( dialogRoi.x, dialogRoi.y + dialogRoi.height - released.height(), std::move( released ), std::move( pressed ), Dialog::OK );
+        buttonGroup.createButton( dialogRoi.x + dialogRoi.width - Assets::getImage( evil ? ICN::BUTTON_SMALL_CANCEL_EVIL : ICN::BUTTON_SMALL_CANCEL_GOOD, 0 ).width(),
+                                  dialogRoi.y + dialogRoi.height - Assets::getImage( evil ? ICN::BUTTON_SMALL_CANCEL_EVIL : ICN::BUTTON_SMALL_CANCEL_GOOD, 0 ).height(),
+                                  evil ? ICN::BUTTON_SMALL_CANCEL_EVIL : ICN::BUTTON_SMALL_CANCEL_GOOD, 0, 1, Dialog::CANCEL );
+    }
     fheroes2::ButtonBase & buttonOkay = buttonGroup.button( 0 );
     const fheroes2::ButtonBase & buttonCancel = buttonGroup.button( 1 );
 
-    if ( BuildingStatus::ALLOW_BUILD != castle.CheckBuyBuilding( _buildingType ) ) {
+    if ( !_canTrade && BuildingStatus::ALLOW_BUILD != castle.CheckBuyBuilding( _buildingType, _gildedStatue ) ) {
         buttonOkay.disable();
     }
 
@@ -547,11 +595,22 @@ bool BuildingInfo::DialogBuyBuilding( bool buttons ) const
     while ( le.HandleEvents() ) {
         const int result = buttonGroup.processEvents();
         if ( result != Dialog::ZERO ) {
-            return result == Dialog::OK;
+            if ( result != Dialog::OK ) {
+                return false;
+            }
+            if ( !_canTrade ) {
+                return castle.BuyBuilding( _buildingType, _gildedStatue );
+            }
+            fheroes2::BuildingTrade quote( castle.GetKingdom().GetFunds(), castle.getBuildingPurchaseCost( _buildingType, _gildedStatue ),
+                                          fheroes2::getMarketplaceCount( castle.GetKingdom() ) );
+            if ( fheroes2::showBuildingTrade( quote, GetName() ) ) {
+                return castle.BuyBuildingWithTrade( _buildingType, quote, _gildedStatue );
+            }
+            display.render();
         }
 
         if ( le.isMouseRightButtonPressedInArea( buttonOkay.area() ) ) {
-            fheroes2::showStandardTextMessage( _( "Okay" ), GetConditionDescription(), Dialog::ZERO );
+            fheroes2::showStandardTextMessage( _canTrade ? _( "Trade" ) : _( "Okay" ), GetConditionDescription(), Dialog::ZERO );
         }
         else if ( le.isMouseRightButtonPressedInArea( buttonCancel.area() ) ) {
             fheroes2::showStandardTextMessage( _( "Cancel" ), _( "Exit this menu without doing anything." ), Dialog::ZERO );
@@ -579,6 +638,9 @@ std::string BuildingInfo::GetConditionDescription() const
         return _( "This building has been disabled." );
 
     case BuildingStatus::LACK_RESOURCES: {
+        if ( _canTrade ) {
+            return _( "Trade resources to build this structure." );
+        }
         std::string res = _( "Cannot afford the %{name}." );
         StringReplace( res, "%{name}", GetName() );
         return res;
@@ -691,7 +753,9 @@ bool DwellingsBar::ActionBarLeftMouseSingleClick( DwellingItem & dwl )
     const uint32_t dwType = castle.GetActualDwelling( dwl.dwType );
 
     if ( castle.isBuild( dwType ) ) {
-        castle.RecruitMonster( Dialog::RecruitMonster( { castle.GetRace(), dwType }, castle.getMonstersInDwelling( dwType ), true, -60 ) );
+        std::optional<fheroes2::BuildingTrade> trade;
+        const Troop recruited = Dialog::RecruitMonster( { castle.GetRace(), dwType }, castle.getMonstersInDwelling( dwType ), true, -60, &trade );
+        castle.RecruitMonster( recruited, true, trade ? &*trade : nullptr );
     }
     else if ( !castle.isBuild( BUILD_CASTLE ) )
         fheroes2::showStandardTextMessage( "", GetBuildConditionDescription( BuildingStatus::NEED_CASTLE ), Dialog::OK );
@@ -700,7 +764,6 @@ bool DwellingsBar::ActionBarLeftMouseSingleClick( DwellingItem & dwl )
 
         if ( _dwelling.DialogBuyBuilding( true ) ) {
             AudioManager::PlaySound( M82::BUILDTWN );
-            castle.BuyBuilding( dwType );
         }
     }
 

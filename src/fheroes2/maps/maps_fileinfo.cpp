@@ -173,6 +173,7 @@ void Maps::FileInfo::Reset()
     lossConditionParams.fill( 0 );
 
     timestamp = 0;
+    saveGrouping = {};
 
     startWithHeroInFirstCastle = false;
 

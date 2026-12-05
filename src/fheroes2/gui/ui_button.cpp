@@ -507,6 +507,18 @@ namespace fheroes2
             break;
         }
 
+        case Dialog::TRADE | Dialog::CANCEL: {
+            Sprite released, pressed;
+            getTextAdaptedSprite( released, pressed, _( "TRADE" ), isEvilInterface ? ICN::EMPTY_EVIL_BUTTON : ICN::EMPTY_GOOD_BUTTON,
+                                  isEvilInterface ? ICN::STONEBAK_EVIL : ICN::STONEBAK );
+            const Sprite & cancelButtonSprite = Assets::getImage( buttonCancelIcnID, 0 );
+            const int32_t padding = ( area.width - released.width() - cancelButtonSprite.width() ) / 4;
+            createButton( area.x + padding, area.y + area.height - released.height(), std::move( released ), std::move( pressed ), Dialog::TRADE );
+            createButton( area.x + area.width - cancelButtonSprite.width() - padding, area.y + area.height - cancelButtonSprite.height(),
+                          buttonCancelIcnID, 0, 1, Dialog::CANCEL );
+            break;
+        }
+
         case Dialog::OK | Dialog::CANCEL: {
             const Sprite & okayButtonSprite = Assets::getImage( buttonOkayIcnID, 0 );
             const Sprite & cancelButtonSprite = Assets::getImage( buttonCancelIcnID, 0 );
@@ -624,7 +636,8 @@ namespace fheroes2
 
         for ( size_t i = 0; i < buttonsCount; ++i ) {
             if ( _button[i]->isEnabled() ) {
-                if ( ( _value[i] == Dialog::YES || _value[i] == Dialog::OK ) && Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) {
+                if ( ( _value[i] == Dialog::YES || _value[i] == Dialog::OK || _value[i] == Dialog::TRADE )
+                     && Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) ) {
                     // Reset the hotkey pressed state.
                     le.reset();
                     return _value[i];

@@ -1,0 +1,98 @@
+{
+  "spells": [
+    {
+      "id": "SUMMONGENIES",
+      "file": "book/summon_genies.png"
+    },
+    {
+      "id": "PETRIFY",
+      "file": "book/petrify.png"
+    },
+    {
+      "id": "RESISTFIRE",
+      "file": "book/resist_fire.png"
+    },
+    {
+      "id": "RESISTWATER",
+      "file": "book/resist_water.png"
+    },
+    {
+      "id": "RESISTAIR",
+      "file": "book/resist_air.png"
+    },
+    {
+      "id": "RESISTEARTH",
+      "file": "book/resist_earth.png"
+    },
+    {
+      "id": "DISJUNCTION",
+      "file": "book/disjunction.png"
+    },
+    {
+      "id": "IMPLOSION",
+      "file": "book/implosion.png"
+    },
+    {
+      "id": "REGENERATION",
+      "file": "book/regeneration.png"
+    },
+    {
+      "id": "DOOM",
+      "file": "book/doom.png"
+    },
+    {
+      "id": "PHANTOMARCHER",
+      "file": "book/phantom_archer.png"
+    },
+    {
+      "id": "BANISH",
+      "file": "book/banish.png"
+    }
+  ],
+  "indicators": [
+    {
+      "id": "FREEZE",
+      "file": "indicators/freeze.png"
+    },
+    {
+      "id": "PETRIFY",
+      "file": "indicators/petrify.png"
+    },
+    {
+      "id": "IMPLOSION",
+      "file": "indicators/implosion.png"
+    },
+    {
+      "id": "DISJUNCTION",
+      "file": "indicators/disjunction.png"
+    },
+    {
+      "id": "REGENERATION",
+      "file": "indicators/regeneration.png"
+    },
+    {
+      "id": "DOOM",
+      "file": "indicators/doom.png"
+    },
+    {
+      "id": "BANISH",
+      "file": "indicators/banish.png"
+    },
+    {
+      "id": "RESIST_FIRE",
+      "file": "indicators/resist_fire.png"
+    },
+    {
+      "id": "RESIST_WATER",
+      "file": "indicators/resist_water.png"
+    },
+    {
+      "id": "RESIST_AIR",
+      "file": "indicators/resist_air.png"
+    },
+    {
+      "id": "RESIST_EARTH",
+      "file": "indicators/resist_earth.png"
+    }
+  ]
+}

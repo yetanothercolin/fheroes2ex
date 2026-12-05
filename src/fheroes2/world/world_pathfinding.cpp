@@ -48,6 +48,7 @@
 #include "players.h"
 #include "rand.h"
 #include "route.h"
+#include "scenario_rules.h"
 #include "spell.h"
 #include "spell_info.h"
 #include "tools.h"
@@ -451,7 +452,7 @@ void PlayerWorldPathfinder::reEvaluateIfNeeded( const Heroes & hero )
 {
     auto currentSettings = std::tie( _pathStart, _color, _remainingMovePoints, _pathfindingSkill, _maxMovePoints );
     const auto newSettings = std::make_tuple( hero.GetIndex(), hero.GetColor(), hero.GetMovePoints(),
-                                              static_cast<uint8_t>( hero.GetLevelSkill( Skill::Secondary::PATHFINDING ) ), hero.GetMaxMovePoints() );
+                                              static_cast<uint8_t>( hero.getEffectiveSecondarySkillLevel( Skill::Secondary::PATHFINDING ) ), hero.GetMaxMovePoints() );
 
     if ( currentSettings != newSettings ) {
         currentSettings = newSettings;
@@ -632,7 +633,7 @@ void AIWorldPathfinder::reEvaluateIfNeeded( const Heroes & hero )
                     _remainingSpellPoints, _maxSpellPoints, _dimensionDoorSPCost, _dimensionDoorNumOfUses, _armyStrength, _isOnPatrol, _isArtifactsBagFull,
                     _isEquippedWithSpellBook, _isSummonBoatSpellAvailable, _isDimensionDoorSpellAvailable, _townGateCastleIndex, _townPortalCastleIndexes );
     const auto newSettings
-        = std::make_tuple( hero.GetIndex(), hero.GetColor(), hero.GetMovePoints(), static_cast<uint8_t>( hero.GetLevelSkill( Skill::Secondary::PATHFINDING ) ),
+        = std::make_tuple( hero.GetIndex(), hero.GetColor(), hero.GetMovePoints(), static_cast<uint8_t>( hero.getEffectiveSecondarySkillLevel( Skill::Secondary::PATHFINDING ) ),
                            Maps::GetIndexFromAbsPoint( hero.GetPatrolCenter() ), hero.GetPatrolDistance(), hero.GetMaxMovePoints( false ), hero.GetMaxMovePoints( true ),
                            hero.GetSpellPoints(), hero.GetMaxSpellPoints(), dimensionDoor.spellPoints( &hero ), hero.getDimensionDoorUses(), hero.GetArmy().GetStrength(),
                            hero.Modes( Heroes::PATROL ), hero.IsFullBagArtifacts(), hero.HaveSpellBook(), isSummonBoatSpellAvailable, isDimensionDoorSpellAvailable,
@@ -1236,6 +1237,9 @@ std::list<Route::Step> AIWorldPathfinder::buildDimensionDoorPath( const int targ
     }
 
     uint32_t difficultyLimit = Difficulty::GetDimensionDoorLimitForAI( Game::getDifficulty() );
+    if ( const auto limit = fheroes2ex::ScenarioRules::get().spellCastLimit( Spell::DIMENSIONDOOR, world.w() ) ) {
+        difficultyLimit = std::min( difficultyLimit, *limit );
+    }
     if ( _dimensionDoorNumOfUses >= difficultyLimit ) {
         return {};
     }

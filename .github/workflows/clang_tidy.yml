@@ -13,6 +13,7 @@ permissions: {}
 
 jobs:
   tidy:
+    if: github.repository == 'ihhub/fheroes2'
     name: Clang-Tidy
     runs-on: ubuntu-24.04
     timeout-minutes: 60

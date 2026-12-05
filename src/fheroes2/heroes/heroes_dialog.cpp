@@ -33,6 +33,7 @@
 #include "army.h"
 #include "army_bar.h"
 #include "artifact.h"
+#include "castle.h"
 #include "color.h"
 #include "cursor.h"
 #include "dialog.h"
@@ -40,7 +41,8 @@
 #include "game_assets.h"
 #include "game_hotkeys.h"
 #include "game_interface.h"
-#include "heroes.h" // IWYU pragma: associated
+#include "heroes.h"
+#include "hero_class.h" // IWYU pragma: associated
 #include "heroes_base.h"
 #include "heroes_indicator.h"
 #include "icn.h"
@@ -73,7 +75,7 @@ namespace
 }
 
 int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disableDismiss, const bool disableSwitch, const bool renderBackgroundDialog, const bool isEditor,
-                        const fheroes2::SupportedLanguage language )
+                        const fheroes2::SupportedLanguage language, const Castle * recruitmentCastle )
 {
     // Set the cursor image.This dialog does not require a cursor restorer. It is called from other dialogs that have the same cursor
     // or from the Game Area that will set the appropriate cursor after this dialog is closed.
@@ -142,7 +144,7 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
               std::string titleText;
               if ( !heroName.empty() ) {
                   titleText = _( "%{name} the %{race} (Level %{level})" );
-                  StringReplace( titleText, "%{race}", Race::String( heroRace ) );
+                  StringReplace( titleText, "%{race}", getClassName() );
                   StringReplace( titleText, "%{level}", GetLevel() );
 
                   const fheroes2::SupportedLanguage gameLanguage = fheroes2::getLanguageFromAbbreviation( Settings::Get().getGameLanguage() );
@@ -381,6 +383,18 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
         buttonDismiss->draw();
     }
 
+    // Recruitment previews use the Dismiss slot for rerolling the offer.
+    std::unique_ptr<fheroes2::ButtonSprite> buttonReroll;
+    std::string rerollReason;
+    if ( !isEditor && readonly && recruitmentCastle ) {
+        const auto & released = Assets::getImage( ICN::BUTTON_VERTICAL_REROLL, 0 );
+        buttonReroll = std::make_unique<fheroes2::ButtonSprite>( dst_pt.x, dst_pt.y - released.height() / 2, released,
+                                                              Assets::getImage( ICN::BUTTON_VERTICAL_REROLL, 1 ) );
+        if ( !recruitmentCastle->CanRerollHero( this, &rerollReason ) ) buttonReroll->disable();
+        fheroes2::addGradientShadow( released, display, { dst_pt.x, dst_pt.y - released.height() / 2 }, { -3, 5 } );
+        buttonReroll->draw();
+    }
+
     // Hero Patrol mode button (used in Editor).
     std::unique_ptr<fheroes2::ButtonSprite> buttonPatrol;
 
@@ -439,6 +453,20 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
         }
 
         buttonExit.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonExit.area() ) );
+
+        if ( buttonReroll ) {
+            buttonReroll->drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonReroll->area() ) );
+            if ( buttonReroll->isEnabled()
+                 && ( le.MouseClickLeft( buttonReroll->area() ) || Game::HotKeyPressEvent( Game::HotKeyEvent::TOWN_REROLL_HERO ) )
+                 && recruitmentCastle->ConfirmRerollHero( this ) ) {
+                fheroes2::fadeOutDisplay( dialogRoi, !isDefaultScreenSize );
+                return Dialog::REROLL;
+            }
+            if ( le.isMouseRightButtonPressedInArea( buttonReroll->area() ) ) {
+                fheroes2::showStandardTextMessage( _( "Reroll Hero" ), buttonReroll->isEnabled()
+                    ? Castle::GetRerollHeroHelp() : rerollReason, Dialog::ZERO );
+            }
+        }
 
         // Manage hero's army.
         if ( le.isMouseCursorPosInArea( selectArmy.GetArea() ) && selectArmy.QueueEventProcessing( &message ) ) {
@@ -709,9 +737,22 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             }
         }
 
+        if ( !isEditor && le.isMouseRightButtonPressedInArea( titleRoi ) && getHeroClass() ) {
+            fheroes2::showStandardTextMessage( getClassName(), getHeroClass()->description, Dialog::ZERO );
+        }
+
         // Status messages.
         if ( le.isMouseCursorPosInArea( buttonExit.area() ) ) {
             message = _( "Exit Hero Screen" );
+        }
+        else if ( buttonReroll && le.isMouseCursorPosInArea( buttonReroll->area() ) ) {
+            if ( buttonReroll->isEnabled() ) {
+                message = _( "Reroll hero (%{key})" );
+                StringReplace( message, "%{key}", Game::getHotKeyNameByEventId( Game::HotKeyEvent::TOWN_REROLL_HERO ) );
+            }
+            else {
+                message = rerollReason;
+            }
         }
         else if ( buttonDismiss && le.isMouseCursorPosInArea( buttonDismiss->area() ) ) {
             if ( inCastle() ) {
@@ -720,12 +761,12 @@ int Heroes::OpenDialog( const bool readonly, const bool fade, const bool disable
             else if ( Modes( NOTDISMISS ) ) {
                 message = _( "Dismissal of %{name} the %{race} is prohibited by scenario" );
                 StringReplace( message, "%{name}", _name );
-                StringReplace( message, "%{race}", Race::String( _race ) );
+                StringReplace( message, "%{race}", getClassName() );
             }
             else if ( buttonDismiss->isEnabled() ) {
                 message = _( "Dismiss %{name} the %{race}" );
                 StringReplace( message, "%{name}", _name );
-                StringReplace( message, "%{race}", Race::String( _race ) );
+                StringReplace( message, "%{race}", getClassName() );
             }
         }
         else if ( buttonPrevHero.isEnabled() && le.isMouseCursorPosInArea( buttonPrevHero.area() ) ) {

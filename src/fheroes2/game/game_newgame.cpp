@@ -415,6 +415,8 @@ fheroes2::GameMode Game::NewPriceOfLoyaltyCampaign()
 
 fheroes2::GameMode Game::NewGame( const bool isProbablyDemoVersion )
 {
+    // A fresh game resolves its own scenario prescription and saved default.
+    Settings::Get().setScenarioRuleset( {}, "original" );
     outputNewMenuInTextSupportMode();
 
     // Stop all sounds, but not the music

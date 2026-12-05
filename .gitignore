@@ -23,6 +23,10 @@
 *.lib
 
 # Executables
+/fheroes2ex
+/fheroes2-upstream-control
+/fheroes2ex-cursor-baseline
+/src/dist/fheroes2/fheroes2ex
 *.exe
 *.out
 *.app
@@ -54,15 +58,16 @@
 # visual studio directory
 .vs
 .vscode
+/.idea/
 
 # Ignore Heroes of Might & Magic II game files
-*.agg
-*.mp2
-*.mx2
+*.[Aa][Gg][Gg]
+*.[Mm][Pp]2
+*.[Mm][Xx]2
 *.h2c
 *.hxc
 *.hs
-*.smk
+*.[Ss][Mm][Kk]
 *.ogg
 DATA/NETLODR.DAT
 

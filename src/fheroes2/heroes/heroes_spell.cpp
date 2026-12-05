@@ -53,6 +53,7 @@
 #include "resource.h"
 #include "route.h"
 #include "settings.h"
+#include "skill.h"
 #include "spell.h"
 #include "spell_info.h"
 #include "tools.h"
@@ -356,6 +357,31 @@ namespace
     }
 }
 
+std::string Heroes::getNeutralArmyIntentions( const Maps::Tile & tile ) const
+{
+    const Troop troop = getTroopFromTile( tile );
+    const NeutralMonsterJoiningCondition join = Army::GetJoinSolution( *this, tile, troop );
+    switch ( join.reason ) {
+    case NeutralMonsterJoiningCondition::Reason::Free:
+    case NeutralMonsterJoiningCondition::Reason::Alliance:
+        return _( "The creatures are willing to join us!" );
+    case NeutralMonsterJoiningCondition::Reason::ForMoney: {
+        std::string message = join.monsterCount == troop.GetCount()
+                                  ? _( "All the creatures will join us..." )
+                                  : _n( "The creature will join us...", "%{count} of the creatures will join us...", join.monsterCount );
+        StringReplace( message, "%{count}", join.monsterCount );
+        message += _( "\n for a fee of %{gold} gold." );
+        StringReplace( message, "%{gold}", troop.GetTotalCost().gold );
+        return message;
+    }
+    case NeutralMonsterJoiningCondition::Reason::RunAway:
+    case NeutralMonsterJoiningCondition::Reason::Bane:
+        return _( "These weak creatures will surely flee before us." );
+    default:
+        return _( "I fear these creatures are in the mood for a fight." );
+    }
+}
+
 bool Heroes::ActionSpellCast( const Spell & spell )
 {
     assert( spell.isValid() && !spell.isCombat() && CanCastSpell( spell ) );
@@ -380,6 +406,23 @@ bool Heroes::ActionSpellCast( const Spell & spell )
         break;
     case Spell::VIEWALL:
         apply = ActionSpellViewAll();
+        break;
+    case Spell::SCRY:
+        if ( GetLevelSkill( Skill::Secondary::DIVINATION ) == Skill::Level::EXPERT
+             || GetBagArtifacts().isArtifactBonusPresent( fheroes2::ArtifactBonusType::VIEW_MONSTER_INFORMATION ) ) {
+            apply = ActionSpellViewAll();
+        }
+        else {
+            ViewWorld::ViewWorldWindow( Settings::Get().CurrentColor(), ViewWorldMode::Scry, Interface::AdventureMap::Get() );
+            apply = true;
+        }
+        break;
+    case Spell::CLAIRVOYANCE:
+        applyClairvoyance();
+        ScoutRadar();
+        Interface::AdventureMap::Get().setRedraw( Interface::REDRAW_GAMEAREA | Interface::REDRAW_RADAR );
+        fheroes2::showStandardTextMessage( spell.GetName(), _( "Sight increased by 1. Enemy heroes are identifiable, and nearby neutral armies' intentions are revealed until your next turn." ), Dialog::OK );
+        apply = true;
         break;
     case Spell::IDENTIFYHERO:
         apply = ActionSpellIdentifyHero( *this );

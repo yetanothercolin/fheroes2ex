@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <map>
 #include <utility>
+#include <chrono>
 
 #include "army.h"
 #include "campaign_data.h"
@@ -97,6 +98,11 @@ namespace Campaign
 
     void CampaignSaveData::reset()
     {
+        static uint64_t lastId = 0;
+        const uint64_t now = static_cast<uint64_t>( std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::system_clock::now().time_since_epoch() ).count() );
+        _playthroughId = std::max( now, lastId + 1 );
+        lastId = _playthroughId;
         _finishedMaps.clear();
         _daysPassed.clear();
         _bonusesForFinishedMaps.clear();
@@ -106,6 +112,12 @@ namespace Campaign
         _currentScenarioBonusId = -1;
         _difficulty = CampaignDifficulty::Default;
         _minDifficulty = CampaignDifficulty::Default;
+    }
+
+    void CampaignSaveData::ensurePlaythroughId( const uint32_t legacySeed )
+    {
+        // An older campaign has no historical run ID. Preserve a stable identity from this loaded chapter onward.
+        if ( _playthroughId == 0 ) _playthroughId = ( uint64_t{ 1 } << 32 ) | legacySeed;
     }
 
     void CampaignSaveData::setCarryOverTroops( const Troops & troops )
@@ -164,9 +176,13 @@ namespace Campaign
 
     OStreamBase & operator<<( OStreamBase & stream, const CampaignSaveData & data )
     {
-        return stream << data._currentScenarioInfoId.campaignId << data._currentScenarioInfoId.scenarioId << data._currentScenarioBonusId << data._finishedMaps
+        stream << data._currentScenarioInfoId.campaignId << data._currentScenarioInfoId.scenarioId << data._currentScenarioBonusId << data._finishedMaps
                       << data._bonusesForFinishedMaps << data._daysPassed << data._obtainedCampaignAwards << data._carryOverTroops << data._difficulty
                       << data._minDifficulty;
+        if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+            stream << static_cast<uint32_t>( data._playthroughId >> 32 ) << static_cast<uint32_t>( data._playthroughId );
+        }
+        return stream;
     }
 
     IStreamBase & operator>>( IStreamBase & stream, CampaignSaveData & data )
@@ -204,6 +220,13 @@ namespace Campaign
         }
         else {
             stream >> data._minDifficulty;
+        }
+
+        data._playthroughId = 0;
+        if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+            uint32_t high = 0, low = 0;
+            stream >> high >> low;
+            data._playthroughId = ( static_cast<uint64_t>( high ) << 32 ) | low;
         }
 
         return stream;

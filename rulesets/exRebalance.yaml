@@ -1,0 +1,378 @@
+# fheroes2ex balance: unit stats, buildings, spells, bans, and passive features.
+# Omitted values retain original defaults. Active unit casts and Divination are added by exCasters.
+version: 1
+
+ai:
+  army_consolidation:
+    enabled: true
+    threshold_weeks: 12
+    decay_percent: 100
+    challenging_enemy_percent: 50
+    desired_advantage_percent: 150
+
+economy:
+  gilded_statue: true
+  upgrade_cost_difference_only: true
+
+movement:
+  by_army_speed:
+    very_slow: 1200
+    slow: 1200
+
+battle:
+  alternate_actions: true
+
+skills:
+  armorer:
+    enabled: true
+  offense:
+    enabled: true
+  eagle_eye:
+    enabled: true
+  divination:
+    enabled: false
+  healing:
+    enabled: true
+
+artifacts:
+  extended_combinations: false
+  ultimate_vanish_on_defeat: false
+
+adventure_map:
+  adapt_to_terrain: true
+  stone_liths:
+    deterministic_loop: true
+  dragon_city:
+    black_dragons: true
+bans:
+  skills: [diplomacy]
+  buildings:
+    warlock: [dwelling_upgrade7]
+units:
+  peasant:
+    attack: 1
+    defense: 3
+    damage_min: 1
+    damage_max: 2
+    hit_points: 3
+    speed: 3
+    growth: 10
+    starting_army:
+      min: 15
+      max: 25
+    wandering_army:
+      min: 25
+      max: 50
+    cost:
+      gold: 35
+  pikeman:
+    defense: 10
+  veteran_pikeman:
+    defense: 10
+  swordsman:
+    speed: 5
+  master_swordsman:
+    attack: 7
+    defense: 9
+    damage_min: 4
+    damage_max: 6
+    hit_points: 30
+    speed: 5
+    abilities:
+      double_melee_attack: true
+  cavalry:
+    hit_points: 50
+    cost:
+      gold: 400
+    opening_buff:
+      name: Charge
+      morale_animation: true
+      spells: [haste, bloodlust, stoneskin]
+      targets: self
+      duration: 1
+      attacking_hero_only: true
+  champion:
+    damage_min: 6
+    damage_max: 12
+    hit_points: 75
+    cost:
+      gold: 750
+    opening_buff:
+      name: Charge
+      morale_animation: true
+      spells: [haste, bloodlust, stoneskin]
+      targets: self
+      duration: 1
+      attacking_hero_only: true
+  paladin:
+    ai_defense_only_recruitment: false
+    damage_min: 30
+    damage_max: 30
+    magic_resistance: 20
+    abilities:
+      double_melee_attack: false
+  crusader:
+    attack: 12
+    defense: 12
+    damage_min: 35
+    damage_max: 35
+    hit_points: 100
+    speed: 6
+    growth: 2
+    cost:
+      gold: 1500
+      crystal: 1
+    magic_resistance: 20
+    abilities:
+      unstoppable: true
+      double_melee_attack: false
+      double_damage_to_dragons: true
+  goblin:
+    speed: 5
+  troll:
+    defense: 6
+  war_troll:
+    defense: 6
+    hit_points: 50
+  cyclops:
+    attack: 14
+    defense: 8
+    damage_min: 15
+    damage_max: 30
+    hit_points: 150
+    speed: 6
+    cost:
+      gold: 1500
+      crystal: 1
+    on_hit_spells:
+      paralyze:
+        chance: 15
+      petrify:
+        chance: 15
+    on_hit_spell_bypass_magic_resistance: true
+    evil_eye:
+      chance: 10
+      creatures_per_kill: 5
+    abilities:
+      unstoppable: true
+  unicorn:
+    attack: 11
+    hit_points: 60
+  phoenix:
+    hit_points: 125
+    abilities:
+      regeneration: true
+    returning: 10
+  hydra:
+    hit_points: 100
+    speed: 3
+    abilities:
+      unstoppable: true
+      dragon: true
+  mage:
+    battle_spell_cost_reduction: 2
+  archmage:
+    hit_points: 40
+    battle_spell_cost_reduction: 2
+  red_dragon:
+    cost:
+      sulfur: 2
+  giant:
+    ai_defense_only_recruitment: false
+    shots: 2
+    abilities:
+      mind_spell_immunity: false
+      construct: true
+  iron_golem:
+    abilities:
+      construct: true
+  steel_golem:
+    abilities:
+      construct: true
+  gargoyle:
+    abilities:
+      construct: true
+  titan:
+    hit_points: 250
+    abilities:
+      mind_spell_immunity: false
+      construct: true
+  zombie:
+    ai_defense_only_recruitment: false
+    attack: 1
+    defense: 6
+    damage_min: 1
+    damage_max: 2
+    hit_points: 15
+    speed: 2
+    wasting:
+      chance: 20
+      attack_reduction: 1
+      defense_reduction: 1
+  mutant_zombie:
+    attack: 2
+    defense: 6
+    damage_min: 2
+    damage_max: 3
+    hit_points: 20
+    speed: 4
+    wasting:
+      chance: 40
+      attack_reduction: 2
+      defense_reduction: 2
+  mummy:
+    damage_min: 4
+    damage_max: 6
+  royal_mummy:
+    damage_min: 4
+    damage_max: 6
+    on_hit_spells:
+      curse:
+        chance: 40
+  vampire_lord:
+    cost:
+      gold: 600
+  lich:
+    hit_points: 30
+    cost:
+      gold: 600
+  power_lich:
+    hit_points: 40
+    cost:
+      gold: 700
+  bone_dragon:
+    attack: 12
+    defense: 10
+    damage_min: 20
+    damage_max: 60
+    speed: 5
+    cost:
+      gold: 2000
+    doom_chance: 25
+  rogue:
+    adventure_skill_bonus:
+      scouting: 1
+  nomad:
+    adventure_skill_bonus:
+      pathfinding: 1
+  ghost:
+    retain_battle_growth: false
+  ogre:
+    hit_points: 50
+    ai_defense_only_recruitment: false
+  ogre_lord:
+    hit_points: 75
+    on_hit_spells:
+      bloodlust:
+        chance: 30
+  minotaur:
+    minimum_morale: 1
+  minotaur_king:
+    minimum_morale: 1
+  halfling:
+    minimum_luck: 1
+buildings:
+  knight:
+    dwelling_monster3:
+      requires: [dwelling_monster1]
+    dwelling_monster4:
+      requires: [dwelling_monster1, dwelling_monster3]
+    dwelling_upgrade2:
+      requires: [dwelling_monster2, dwelling_monster3]
+    dwelling_monster6:
+      cost:
+        wood: 20
+        crystal: 10
+    dwelling_upgrade6:
+      requires: [dwelling_monster6, mageguild2]
+      cost:
+        gold: 10000
+        wood: 10
+        crystal: 20
+  barbarian:
+    dwelling_upgrade2:
+      requires: [dwelling_monster2, dwelling_monster4]
+    dwelling_monster4:
+      cost:
+        ore: 5
+    dwelling_upgrade4:
+      cost:
+        ore: 10
+    dwelling_monster5:
+      cost:
+        gold: 3000
+    dwelling_monster6:
+      requires: [dwelling_monster3, dwelling_monster4, spec] # Den, Adobe, and Coliseum.
+      cost:
+        gold: 8000
+        ore: 20
+        crystal: 20
+  necromancer:
+    dwelling_monster4:
+      requires: [dwelling_monster3]
+    dwelling_upgrade4:
+      cost:
+        crystal: 5
+        gems: 5
+    dwelling_monster5:
+      cost:
+        gold: 3000
+    dwelling_monster6:
+      cost:
+        gold: 12500
+# Random spell sources. Explicit map assignments and fixed artifact grants bypass these lists.
+spells:
+  scry: [guild_castle, guild_adventure_map, artifact]
+  clairvoyance: [guild_castle, guild_adventure_map, artifact]
+  haunt: [artifact]
+  summon_elementals: [guild_castle, pyramid, artifact]
+  set_guardian: [guild_castle, artifact]
+  town_portal: [pyramid, artifact]
+  summon_genies: [pyramid]
+  view_mines: []
+  view_resources: []
+  view_artifacts: []
+  visions: []
+  identify_hero: []
+  view_heroes: []
+  view_towns: []
+  view_all: []
+
+# Spell costs and effects are independent of random generation sources.
+spell_overrides:
+  cure:
+    power_multiplier: 10
+  mass_cure:
+    power_multiplier: 10
+  shield:
+    castle_defense_protection: true
+  mass_shield:
+    castle_defense_protection: true
+  death_ripple:
+    power_multiplier: 10
+  holy_word:
+    power_multiplier: 15
+    mana_cost: 9
+  death_wave:
+    power_multiplier: 15
+    mana_cost: 9
+  cold_ring:
+    power_multiplier: 15
+  fireball:
+    power_multiplier: 20
+    mana_cost: 12
+  earthquake:
+    mana_cost: 10
+  holy_shout:
+    power_multiplier: 25
+  fireblast:
+    power_multiplier: 25
+  meteor_shower:
+    power_multiplier: 30
+  hypnotize:
+    power_multiplier: 60
+  dimension_door:
+    max_casts_per_turn: 3
+    max_casts_per_turn_by_map_size:
+      large: 4
+      xl: 5

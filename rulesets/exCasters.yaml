@@ -1,0 +1,506 @@
+# Adds active unit spellcasting and Divination to exRebalance.
+import: [exRebalance]
+version: 1
+
+movement:
+  by_map_size:
+    large: 125
+    xl: 150
+
+skills:
+  eagle_eye:
+    enabled: false
+  divination:
+    enabled: true
+
+units:
+  veteran_pikeman:
+    spellcasting:
+      spell: protect
+      casts: 1
+      duration: 3
+  cyclops:
+    spellcasting:
+      spell: antimagic
+      casts: 1
+      duration: 3
+      self_only: true
+  unicorn:
+    spellcasting:
+      spell: antimagic
+      casts: 1
+      duration: 3
+      self_only: true
+  iron_golem:
+    spellcasting:
+      spell: stoneskin
+      casts: 3
+      duration: 3
+  steel_golem:
+    spellcasting:
+      spell: steelskin
+      casts: 3
+      duration: 3
+  archmage:
+    spellcasting:
+      spell: dispel
+      casts: 3
+      duration: 3
+  air_element:
+    spellcasting:
+      spell: haste
+      casts: 1
+      duration: 3
+  fire_element:
+    spellcasting:
+      spell: bloodlust
+      casts: 3
+      duration: 3
+  water_element:
+    spellcasting:
+      spell: cure
+      casts: 3
+      duration: 3
+      creatures_per_power: 5
+      max_power: 10
+  power_lich:
+    spellcasting:
+      spell: animate_dead
+      casts: 1
+      duration: 3
+      creatures_per_power: 5
+      max_power: 10
+  greater_druid:
+    spellcasting:
+      spell: bless
+      casts: 3
+      duration: 3
+
+# New spells are opt-in; other rulesets retain the original spell pool.
+# Random spell sources. Explicit map assignments and fixed artifact grants bypass these lists.
+spells:
+  resist_elements: [guild_castle, guild_adventure_map, artifact]
+  disjunction: [guild_castle, artifact]
+  regeneration: [guild_castle, pyramid, artifact]
+  doom: [guild_castle, artifact]
+  implosion: [guild_castle, pyramid, artifact]
+  petrify: [guild_castle, artifact]
+  mass_resist_elements: [guild_castle, guild_adventure_map, artifact]
+  phantom_archer: [guild_castle, guild_adventure_map, artifact]
+  phantom_archers: [guild_castle, artifact]
+  banish: [guild_castle, artifact]
+  mass_stoneskin: [guild_castle, guild_adventure_map, artifact]
+  mass_bloodlust: [guild_castle, guild_adventure_map, artifact]
+
+hero_classes:
+  knight:
+    name: Knight
+    faction: knight
+    magic: false
+    default: true
+    description: "+1 Defense to allied ground melee creatures."
+    starting_stats: [2, 2, 1, 1]
+    growth_low: [35, 45, 10, 10]
+    growth_high: [25, 25, 25, 25]
+    starting_spell: none
+    starting_skills:
+      leadership: 1
+      ballistics: 1
+    skill_weights:
+      armorer: 6
+      offense: 3
+      archery: 2
+      ballistics: 4
+      diplomacy: 3
+      eagle_eye: 0
+      divination: 1
+      estates: 3
+      leadership: 5
+      logistics: 3
+      luck: 1
+      mysticism: 1
+      navigation: 2
+      necromancy: 0
+      pathfinding: 3
+      scouting: 2
+      wisdom: 2
+    army_bonuses:
+      ground_melee:
+        defense: 1
+  cleric:
+    name: Cleric
+    faction: knight
+    magic: true
+    heroes: [dimitry, gwenneth, lord_kilburn, tyro]
+    description: "Base costs: Cure 5 MP, Mass Cure 12 MP."
+    starting_stats: [0, 2, 1, 2]
+    growth_low: [10, 40, 10, 40]
+    growth_high: [15, 30, 20, 35]
+    starting_spell: cure
+    starting_skills:
+      wisdom: 1
+      leadership: 1
+    skill_weights:
+      armorer: 5
+      offense: 2
+      archery: 1
+      ballistics: 2
+      diplomacy: 3
+      eagle_eye: 0
+      divination: 2
+      healing: 6
+      estates: 2
+      leadership: 4
+      logistics: 2
+      luck: 2
+      mysticism: 4
+      navigation: 2
+      necromancy: 0
+      pathfinding: 2
+      scouting: 1
+      wisdom: 5
+    spell_costs:
+      cure: 5
+      mass_cure: 12
+  barbarian:
+    name: Barbarian
+    faction: barbarian
+    magic: false
+    default: true
+    description: "+1 Attack to allied ground melee creatures."
+    starting_stats: [3, 1, 1, 1]
+    growth_low: [55, 35, 5, 5]
+    growth_high: [30, 30, 20, 20]
+    starting_spell: none
+    starting_skills:
+      pathfinding: 2
+    skill_weights:
+      armorer: 3
+      offense: 6
+      archery: 3
+      ballistics: 3
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 1
+      estates: 2
+      leadership: 3
+      logistics: 3
+      luck: 2
+      mysticism: 1
+      navigation: 3
+      necromancy: 0
+      pathfinding: 4
+      scouting: 4
+      wisdom: 1
+    army_bonuses:
+      ground_melee:
+        attack: 1
+  battle_mage:
+    name: Battle Mage
+    faction: barbarian
+    magic: true
+    heroes: [ergon, jaclyn, thundax, fineous]
+    description: "Base costs: Bloodlust 2 MP, Mass Bloodlust 9 MP."
+    starting_stats: [1, 0, 3, 1]
+    growth_low: [25, 10, 45, 20]
+    growth_high: [30, 15, 30, 25]
+    starting_spell: bloodlust
+    starting_skills:
+      wisdom: 1
+      pathfinding: 1
+    skill_weights:
+      armorer: 2
+      offense: 5
+      archery: 5
+      ballistics: 1
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 1
+      healing: 6
+      estates: 2
+      leadership: 2
+      logistics: 3
+      luck: 2
+      mysticism: 1
+      navigation: 2
+      necromancy: 0
+      pathfinding: 4
+      scouting: 3
+      wisdom: 4
+    spell_costs:
+      bloodlust: 2
+      mass_bloodlust: 9
+  sorceress:
+    name: Sorceress
+    faction: sorceress
+    magic: true
+    default: true
+    description: "Base costs: Bless 2 MP, Mass Bless 9 MP."
+    starting_stats: [0, 0, 2, 3]
+    growth_low: [10, 10, 30, 50]
+    growth_high: [20, 20, 30, 30]
+    starting_spell: bless
+    starting_skills:
+      wisdom: 1
+      navigation: 2
+    skill_weights:
+      armorer: 2
+      offense: 2
+      archery: 3
+      ballistics: 3
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 2
+      estates: 2
+      leadership: 1
+      logistics: 2
+      luck: 3
+      mysticism: 3
+      navigation: 4
+      necromancy: 0
+      pathfinding: 2
+      scouting: 1
+      wisdom: 4
+    spell_costs:
+      bless: 2
+      mass_bless: 9
+  warden:
+    name: Warden
+    faction: sorceress
+    magic: false
+    heroes: [ariel, troyan, vatawna, astra]
+    description: "+1 Attack to allied ranged creatures."
+    starting_stats: [2, 1, 1, 2]
+    growth_low: [35, 30, 10, 25]
+    growth_high: [30, 25, 20, 25]
+    starting_spell: none
+    starting_skills:
+      archery: 1
+      scouting: 1
+    skill_weights:
+      armorer: 3
+      offense: 3
+      archery: 5
+      ballistics: 3
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 2
+      estates: 2
+      leadership: 1
+      logistics: 3
+      luck: 3
+      mysticism: 1
+      navigation: 4
+      necromancy: 0
+      pathfinding: 3
+      scouting: 4
+      wisdom: 2
+    army_bonuses:
+      ranged:
+        attack: 1
+  warlock:
+    name: Warlock
+    faction: warlock
+    magic: true
+    default: true
+    description: "Level 1-2 damaging spells cost 1 MP less, with a minimum cost of 1 MP."
+    starting_stats: [0, 0, 3, 2]
+    growth_low: [10, 10, 50, 30]
+    growth_high: [20, 20, 30, 30]
+    starting_spell: curse
+    starting_skills:
+      wisdom: 1
+      scouting: 2
+    skill_weights:
+      armorer: 2
+      offense: 2
+      archery: 1
+      ballistics: 3
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 3
+      estates: 2
+      leadership: 1
+      logistics: 2
+      luck: 1
+      mysticism: 3
+      navigation: 2
+      necromancy: 1
+      pathfinding: 2
+      scouting: 4
+      wisdom: 5
+    low_level_damage_discount: 1
+  overlord:
+    name: Overlord
+    faction: warlock
+    magic: false
+    heroes: [alamar, kastore, wrathmont, crodo]
+    description: "+1 Defense to allied flying creatures."
+    starting_stats: [3, 1, 1, 1]
+    growth_low: [45, 30, 15, 10]
+    growth_high: [30, 30, 20, 20]
+    starting_spell: none
+    starting_skills:
+      leadership: 1
+      scouting: 1
+    skill_weights:
+      armorer: 3
+      offense: 6
+      archery: 1
+      ballistics: 3
+      diplomacy: 3
+      eagle_eye: 0
+      divination: 1
+      estates: 2
+      leadership: 4
+      logistics: 3
+      luck: 1
+      mysticism: 1
+      navigation: 2
+      necromancy: 1
+      pathfinding: 3
+      scouting: 3
+      wisdom: 2
+    army_bonuses:
+      flying:
+        defense: 1
+  wizard:
+    name: Wizard
+    faction: wizard
+    magic: true
+    default: true
+    description: "Base costs: Stoneskin and Shield 2 MP, Steelskin 4 MP, Mass Shield 5 MP, Mass Stoneskin 9 MP."
+    starting_stats: [0, 1, 2, 2]
+    growth_low: [10, 10, 40, 40]
+    growth_high: [20, 20, 30, 30]
+    starting_spell: stoneskin
+    starting_skills:
+      wisdom: 2
+    skill_weights:
+      armorer: 5
+      offense: 2
+      archery: 1
+      ballistics: 3
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 3
+      estates: 2
+      leadership: 2
+      logistics: 2
+      luck: 2
+      mysticism: 4
+      navigation: 2
+      necromancy: 0
+      pathfinding: 2
+      scouting: 2
+      wisdom: 5
+    spell_costs:
+      stoneskin: 2
+      steelskin: 4
+      shield: 2
+      mass_shield: 5
+      mass_stoneskin: 9
+  alchemist:
+    name: Alchemist
+    faction: wizard
+    magic: false
+    heroes: [mandigal, flint, wilfrey, myrini]
+    description: "+1 Defense to allied ranged creatures."
+    starting_stats: [1, 2, 2, 1]
+    growth_low: [25, 40, 20, 15]
+    growth_high: [25, 30, 25, 20]
+    starting_spell: stoneskin
+    starting_skills:
+      wisdom: 1
+      luck: 1
+    skill_weights:
+      armorer: 6
+      offense: 3
+      archery: 4
+      ballistics: 1
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 1
+      estates: 4
+      leadership: 2
+      logistics: 3
+      luck: 4
+      mysticism: 2
+      navigation: 2
+      necromancy: 0
+      pathfinding: 2
+      scouting: 2
+      wisdom: 3
+    army_bonuses:
+      ranged:
+        defense: 1
+  necromancer:
+    name: Necromancer
+    faction: necromancer
+    magic: true
+    default: true
+    description: "Base costs: Haste 2 MP, Mass Haste 7 MP."
+    starting_stats: [1, 0, 2, 2]
+    growth_low: [15, 15, 35, 35]
+    growth_high: [25, 25, 25, 25]
+    starting_spell: haste
+    starting_skills:
+      wisdom: 1
+      necromancy: 1
+    skill_weights:
+      armorer: 2
+      offense: 2
+      archery: 1
+      ballistics: 3
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 3
+      estates: 2
+      leadership: 0
+      logistics: 2
+      luck: 1
+      mysticism: 3
+      navigation: 2
+      necromancy: 5
+      pathfinding: 3
+      scouting: 1
+      wisdom: 4
+    spell_costs:
+      haste: 2
+      mass_haste: 7
+  death_knight:
+    name: Death Knight
+    faction: necromancer
+    magic: false
+    heroes: [rialdo, zom, darlana, charity]
+    description: "+1 Attack to allied Skeletons and Bone Dragons."
+    starting_stats: [2, 2, 1, 1]
+    growth_low: [35, 35, 15, 15]
+    growth_high: [30, 30, 20, 20]
+    starting_spell: none
+    starting_skills:
+      necromancy: 2
+    skill_weights:
+      armorer: 5
+      offense: 5
+      healing: 2
+      archery: 2
+      ballistics: 4
+      diplomacy: 2
+      eagle_eye: 0
+      divination: 1
+      estates: 2
+      leadership: 0
+      logistics: 4
+      luck: 1
+      mysticism: 1
+      navigation: 2
+      necromancy: 5
+      pathfinding: 4
+      scouting: 1
+      wisdom: 2
+    army_bonuses:
+      skeleton:
+        attack: 1
+      bone_dragon:
+        attack: 1

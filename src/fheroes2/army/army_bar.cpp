@@ -26,11 +26,13 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "army.h"
 #include "army_troop.h"
+#include "building_trade.h"
 #include "castle.h"
 #include "dialog.h"
 #include "dialog_selectitems.h"
@@ -579,13 +581,19 @@ bool ArmyBar::ActionBarLeftMouseDoubleClick( ArmyTroop & troop )
             }
         }
 
-        switch ( Dialog::ArmyInfo( troop, flags, false, _troopWindowOffsetY ) ) {
+        std::optional<fheroes2::BuildingTrade> upgradeTrade;
+        if ( flags & Dialog::UPGRADE ) {
+            const auto & kingdom = world.GetKingdom( _army->GetColor() );
+            upgradeTrade.emplace( kingdom.GetFunds(), troop.GetTotalUpgradeCost(), fheroes2::getMarketplaceCount( kingdom ) );
+        }
+        switch ( Dialog::ArmyInfo( troop, flags, false, _troopWindowOffsetY, upgradeTrade ? &*upgradeTrade : nullptr ) ) {
         case Dialog::UPGRADE:
             // If this assertion blows up then you are executing this code for a monster which has no upgrades.
             assert( troop.isAllowUpgrade() );
 
-            world.GetKingdom( _army->GetColor() ).OddFundsResource( troop.GetTotalUpgradeCost() );
-            troop.Upgrade();
+            if ( upgradeTrade ) {
+                troop.UpgradeWithTrade( *upgradeTrade );
+            }
             break;
 
         case Dialog::DISMISS:

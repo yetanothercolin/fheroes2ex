@@ -1,0 +1,40 @@
+# Copy beside a map and rename to the map filename without its extension.
+# For example: maps/My Scenario.fh2m + maps/My Scenario.yaml
+version: 1
+
+spells:
+  dimension_door: []
+  town_portal: []
+
+bans:
+  skills: [diplomacy]
+  buildings:
+    all: [mage_guild_5]
+    warlock: [dwelling_upgrade_7]
+
+units:
+  peasant:
+    attack: 2
+    defense: 2
+    damage_min: 1
+    damage_max: 2
+    hit_points: 3
+    speed: 4
+    growth: 15
+    cost:
+      gold: 30
+  titan:
+    cost:
+      gold: 4500
+      gems: 1
+
+buildings:
+  all:
+    mage_guild_1:
+      cost:
+        gold: 750
+  knight:
+    dwelling_monster_2:
+      cost:
+        gold: 1200
+        wood: 5

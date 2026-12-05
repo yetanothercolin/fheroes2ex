@@ -22,7 +22,7 @@
 # Name of the main target executable file
 #
 
-TARGET := fheroes2
+TARGET := fheroes2ex
 
 #
 # Common build options for fheroes2 and third-party libraries

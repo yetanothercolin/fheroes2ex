@@ -26,11 +26,13 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "army.h"
+#include "building_trade.h"
 #include "army_troop.h"
 #include "battle_cell.h"
 #include "castle.h" // IWYU pragma: associated
@@ -200,7 +202,7 @@ bool Castle::_recruitCastleMax( const Troops & currentCastleArmy )
     return false;
 }
 
-void Castle::_openWell()
+Castle::CastleDialogReturnValue Castle::_openWell()
 {
     fheroes2::Display & display = fheroes2::Display::instance();
 
@@ -220,6 +222,13 @@ void Castle::_openWell()
 
     // EXIT button.
     fheroes2::Button buttonExit( roi.x + roi.width - Assets::getImage( ICN::BUTTON_GUILDWELL_EXIT, 0 ).width(), buttonOffsetY, ICN::BUTTON_GUILDWELL_EXIT, 0, 1 );
+
+    fheroes2::Button buttonPrevCastle( buttonMax.area().x + buttonMax.area().width, buttonOffsetY, ICN::SMALLBAR, 1, 2 );
+    fheroes2::Button buttonNextCastle( buttonExit.area().x - Assets::getImage( ICN::SMALLBAR, 3 ).width(), buttonOffsetY, ICN::SMALLBAR, 3, 4 );
+    if ( GetKingdom().GetCastles().size() < 2 ) {
+        buttonPrevCastle.disable();
+        buttonNextCastle.disable();
+    }
 
     const std::array<fheroes2::Rect, maxNumOfDwellings> rectMonster
         = { fheroes2::Rect( roi.x + 20, roi.y + 18, 288, 124 ),   fheroes2::Rect( roi.x + 20, roi.y + 168, 288, 124 ),
@@ -254,6 +263,16 @@ void Castle::_openWell()
         if ( le.MouseClickLeft( buttonExit.area() ) || Game::HotKeyCloseWindow() ) {
             break;
         }
+        buttonPrevCastle.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonPrevCastle.area() ) );
+        buttonNextCastle.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonNextCastle.area() ) );
+        if ( buttonPrevCastle.isEnabled()
+             && ( le.MouseClickLeft( buttonPrevCastle.area() ) || HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_LEFT ) ) ) {
+            return CastleDialogReturnValue::PreviousWellWindow;
+        }
+        if ( buttonNextCastle.isEnabled()
+             && ( le.MouseClickLeft( buttonNextCastle.area() ) || HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_RIGHT ) ) ) {
+            return CastleDialogReturnValue::NextWellWindow;
+        }
         if ( le.MouseClickLeft( buttonMax.area() ) || HotKeyPressEvent( Game::HotKeyEvent::TOWN_WELL_BUY_ALL ) ) {
             const Troops & currentArmy = GetArmy();
             if ( _recruitCastleMax( currentArmy ) ) {
@@ -268,7 +287,9 @@ void Castle::_openWell()
         for ( size_t dwellingId = 0; dwellingId < maxNumOfDwellings; ++dwellingId ) {
             if ( _constructedBuildings & castleDwellings[dwellingId] ) {
                 if ( le.MouseClickLeft( rectMonster[dwellingId] ) || pressedHotkeyBuildingID == castleDwellings[dwellingId] ) {
-                    if ( RecruitMonster( Dialog::RecruitMonster( castleMonster[dwellingId], _dwelling[dwellingId], true, 2 ) ) ) {
+                    std::optional<fheroes2::BuildingTrade> trade;
+                    const Troop recruited = Dialog::RecruitMonster( castleMonster[dwellingId], _dwelling[dwellingId], true, 2, &trade );
+                    if ( RecruitMonster( recruited, true, trade ? &*trade : nullptr ) ) {
                         // Update available monster count on background.
 
                         _wellRedrawAvailableMonsters( castleDwellings[dwellingId], true, background );
@@ -292,6 +313,8 @@ void Castle::_openWell()
 
             buttonMax.draw();
             buttonExit.draw();
+            buttonPrevCastle.draw();
+            buttonNextCastle.draw();
             display.render( roi );
         }
 
@@ -302,7 +325,14 @@ void Castle::_openWell()
         if ( le.isMouseRightButtonPressedInArea( buttonMax.area() ) ) {
             fheroes2::showStandardTextMessage( _( "Max" ), _( "Hire all creatures in the town." ), Dialog::ZERO );
         }
+        else if ( le.isMouseRightButtonPressedInArea( buttonPrevCastle.area() ) ) {
+            fheroes2::showStandardTextMessage( "", _( "Previous town" ), Dialog::ZERO );
+        }
+        else if ( le.isMouseRightButtonPressedInArea( buttonNextCastle.area() ) ) {
+            fheroes2::showStandardTextMessage( "", _( "Next town" ), Dialog::ZERO );
+        }
     }
+    return CastleDialogReturnValue::DoNothing;
 }
 
 void Castle::_wellRedrawAvailableMonsters( const uint32_t dwellingType, const bool restoreBackground, fheroes2::Image & background ) const
@@ -396,8 +426,11 @@ void Castle::_wellRedrawBackground( fheroes2::Image & background ) const
     // The original assets Well background has a transparent line to the right of EXIT button and it is not covered by any other image. Fill it with the black color.
     fheroes2::Fill( background, background.width() - 1, bottomBarOffsetY, 1, bottomBar.height(), static_cast<uint8_t>( 0 ) );
 
-    const fheroes2::Rect textRoi{ 0, bottomBarOffsetY, backgroundWidth, bottomBar.height() - 1 };
-    fheroes2::Text text( _( "Town Population Information and Statistics" ), fheroes2::FontType::normalWhite() );
+    const int32_t textX = buttonMaxWidth + Assets::getImage( ICN::SMALLBAR, 1 ).width();
+    const int32_t textEnd = backgroundWidth - exitWidth - Assets::getImage( ICN::SMALLBAR, 3 ).width();
+    const fheroes2::Rect textRoi{ textX, bottomBarOffsetY, textEnd - textX, bottomBar.height() - 1 };
+    fheroes2::Text text( GetName(), fheroes2::FontType::normalWhite() );
+    text.fitToOneRow( textRoi.width );
     text.drawInRoi( 315 - text.width() / 2, bottomBarOffsetY + 3, background, textRoi );
 
     const fheroes2::FontType statsFontType = fheroes2::FontType::smallWhite();

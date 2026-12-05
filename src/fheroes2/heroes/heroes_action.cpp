@@ -38,6 +38,7 @@
 #include "ai_hero_action.h"
 #include "army.h"
 #include "army_troop.h"
+#include "building_trade.h"
 #include "artifact.h"
 #include "audio.h"
 #include "audio_manager.h"
@@ -82,6 +83,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "route.h"
+#include "scenario_rules.h"
 #include "screen.h"
 #include "settings.h"
 #include "skill.h"
@@ -273,9 +275,15 @@ namespace
         if ( !hero.GetArmy().CanJoinTroop( troop ) )
             fheroes2::showStandardTextMessage( std::move( msg ), _( "You are unable to recruit at this time, your ranks are full." ), Dialog::OK );
         else {
-            const uint32_t recruit = Dialog::RecruitMonster( troop.GetMonster(), troop.GetCount(), false, 0 ).GetCount();
+            std::optional<fheroes2::BuildingTrade> trade;
+            const uint32_t recruit = Dialog::RecruitMonster( troop.GetMonster(), troop.GetCount(), false, 0, &trade ).GetCount();
 
             if ( recruit ) {
+                const Funds paymentCosts = troop.GetMonster().GetCost() * recruit;
+                if ( trade ? !trade->pay( hero.GetKingdom(), paymentCosts ) : !hero.GetKingdom().AllowPayment( paymentCosts ) ) {
+                    return;
+                }
+                if ( !trade ) hero.GetKingdom().OddFundsResource( paymentCosts );
                 if ( remove && recruit == troop.GetCount() ) {
                     Game::PlayPickupSound();
 
@@ -286,9 +294,6 @@ namespace
                 else {
                     setMonsterCountOnTile( tile, troop.GetCount() - recruit );
                 }
-
-                const Funds paymentCosts = troop.GetMonster().GetCost() * recruit;
-                hero.GetKingdom().OddFundsResource( paymentCosts );
 
                 hero.GetArmy().JoinTroop( troop.GetMonster(), recruit, false );
 
@@ -421,8 +426,7 @@ namespace
         else if ( join.reason == NeutralMonsterJoiningCondition::Reason::RunAway ) {
             DEBUG_LOG( DBG_GAME, DBG_INFO, troop.GetName() << " run away from " << hero.GetName() )
 
-            std::string message = _( "The %{monster}, awed by the power of your forces, begin to scatter.\nDo you wish to pursue and engage them?" );
-            StringReplaceWithLowercase( message, "%{monster}", troop.GetMultiName() );
+            std::string message = Army::getMonsterFleeingMessage( hero, troop );
 
             if ( fheroes2::showStandardTextMessage( "", std::move( message ), Dialog::YES | Dialog::NO ) == Dialog::NO ) {
                 destroy = true;
@@ -997,7 +1001,10 @@ namespace
         DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() )
 
         const Spell & spell = getSpellFromTile( world.getTile( dst_index ) );
-        assert( spell.isValid() );
+        if ( !spell.isValid() ) {
+            fheroes2::showStandardTextMessage( _( "Shrine" ), _( "The acolytes have no spells to teach under the scenario rules." ), Dialog::OK );
+            return;
+        }
 
         const int spellLevel = spell.Level();
 
@@ -1028,7 +1035,13 @@ namespace
 
         StringReplace( body, "%{spell}", spell.GetName() );
 
-        if ( hero.HaveSpellBook() ) {
+        const auto & rules = fheroes2ex::ScenarioRules::get();
+        if ( !rules.isSpellAllowed( spell.GetID(), Spell::Source::AdventureGuild ) && world.getTile( dst_index ).metadata()[1] != 2 ) {
+            body += '\n';
+            body += _( "This spell is unavailable under the scenario rules." );
+            fheroes2::showStandardTextMessage( std::move( head ), std::move( body ), Dialog::OK );
+        }
+        else if ( hero.HaveSpellBook() ) {
             // check valid level spell and wisdom skill
             if ( 3 == spellLevel && Skill::Level::NONE == hero.GetLevelSkill( Skill::Secondary::WISDOM ) ) {
                 body += _( "\nUnfortunately, you do not have the wisdom to understand the spell, and you are unable to learn it." );
@@ -1060,6 +1073,12 @@ namespace
         DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() )
 
         const Skill::Secondary & skill = getSecondarySkillFromWitchsHut( world.getTile( dst_index ) );
+        const auto & rules = fheroes2ex::ScenarioRules::get();
+        if ( rules.isSkillBanned( skill.Skill() ) && world.getTile( dst_index ).metadata()[1] != 2 ) {
+            fheroes2::showStandardTextMessage( MP2::StringObject( objectType ), _( "This skill is unavailable under the scenario rules." ), Dialog::OK );
+            hero.SetVisited( dst_index, Visit::GLOBAL );
+            return;
+        }
         if ( skill.isValid() ) {
             std::string msg = _( "You approach the hut and observe a witch inside studying an ancient tome on %{skill}.\n\n" );
             const std::string & skill_name = Skill::Secondary::String( skill.Skill() );
@@ -1099,8 +1118,7 @@ namespace
             }
         }
         else {
-            // A broken object?
-            assert( 0 );
+            fheroes2::showStandardTextMessage( MP2::StringObject( objectType ), _( "The witch has no skill to teach under the scenario rules." ), Dialog::OK );
         }
 
         hero.SetVisited( dst_index, Visit::GLOBAL );
@@ -1204,6 +1222,10 @@ namespace
                         msg += '\n';
                         msg += _( "Unfortunately, you do not have the wisdom to understand the spell, and you are unable to learn it." );
                     }
+                    else if ( !hero.canLearnSpellFromPyramid( spell, tile.metadata()[1] == 2 ) ) {
+                        msg += '\n';
+                        msg += _( "This spell is unavailable under the scenario rules." );
+                    }
                     else {
                         valid = true;
                     }
@@ -1212,7 +1234,7 @@ namespace
                         const fheroes2::SpellDialogElement spellUI( spell, &hero );
                         fheroes2::showStandardTextMessage( std::move( title ), std::move( msg ), Dialog::OK, { &spellUI } );
 
-                        hero.AppendSpellToBook( spell );
+                        hero.learnSpellFromPyramid( spell, tile.metadata()[1] == 2 );
                     }
                     else {
                         fheroes2::showStandardTextMessage( std::move( title ), std::move( msg ), Dialog::OK );
@@ -2382,9 +2404,21 @@ namespace
         hero.SetVisited( dst_index, Visit::GLOBAL );
     }
 
+    void upgradeArmyAtDragonCity( Heroes & hero, const Maps::Tile & tile )
+    {
+        if ( Maps::upgradeArmyAtDragonCity( tile, hero.GetArmy() ) ) {
+            fheroes2::showStandardTextMessage( MP2::StringObject( MP2::OBJ_DRAGON_CITY ),
+                                              _( "The Dragon City upgrades all Red Dragons in your army to Black Dragons at no cost." ), Dialog::OK );
+            Interface::AdventureMap::Get().renderWithFadeInOrPlanRender( Interface::REDRAW_HEROES | Interface::REDRAW_BUTTONS | Interface::REDRAW_STATUS );
+        }
+    }
+
     void ActionToDwellingBattleMonster( Heroes & hero, const MP2::MapObjectType objectType, const int32_t dst_index )
     {
         DEBUG_LOG( DBG_GAME, DBG_INFO, hero.GetName() << ", object: " << MP2::StringObject( objectType ) )
+
+        // An unlocked city upgrades visiting Red Dragons even when its recruitment pool is empty.
+        upgradeArmyAtDragonCity( hero, world.getTile( dst_index ) );
 
         const std::string title( MP2::StringObject( objectType ) );
 
@@ -2495,7 +2529,8 @@ namespace
                 hero.IncreaseExperience( res.getAttackerExperience() );
 
                 // Set ownership of the dwelling to a Neutral (gray) player so that any player can recruit troops without a fight.
-                setColorOnTile( tile, PlayerColor::UNUSED );
+                Maps::captureDwellingOnTile( tile );
+                upgradeArmyAtDragonCity( hero, tile );
 
                 if ( fheroes2::showStandardTextMessage( title, victoryMsg, Dialog::YES | Dialog::NO ) == Dialog::YES ) {
                     const Troop troop = getTroopFromTile( tile );

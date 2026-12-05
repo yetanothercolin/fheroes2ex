@@ -47,8 +47,24 @@ namespace Rand
     class PCG32;
 }
 
+namespace fheroes2
+{
+    struct MonsterAbility;
+}
+
+namespace fheroes2ex
+{
+    struct UnitSpellcast;
+}
+
 namespace Battle
 {
+    enum class AttackType
+    {
+        AUTOMATIC,
+        MELEE,
+        RANGED
+    };
     struct TargetInfo;
 
     struct ModeDuration : public std::pair<uint32_t, uint32_t>
@@ -109,6 +125,8 @@ namespace Battle
         std::string GetSpeedString() const override;
         uint32_t GetHitPointsLeft() const override;
         virtual uint32_t GetMissingHitPoints() const;
+        uint32_t getHealableHitPoints() const;
+        uint32_t getDamageForKills( uint32_t kills ) const;
         uint32_t GetAffectedDuration( const uint32_t mode ) const override;
         uint32_t GetSpeed() const override;
         int GetMorale() const override;
@@ -132,7 +150,23 @@ namespace Battle
         void SetRandomLuck( Rand::PCG32 & randomGenerator );
         void NewTurn();
 
+        bool applyOpeningBuff( const Spell & spell, uint32_t duration );
+        void applySwordOfFrost( uint32_t duration = 10 );
+        bool isFrostbitten() const { return _frostbitten; }
+        void applyDoom();
+        uint32_t getDoomedRounds() const { return _doomedRounds; }
+        bool isDoomed() const { return _doomedRounds > 0; }
+        bool isSuspended() const { return _suspendedRounds > 0; }
+        uint32_t getSuspendedRounds() const { return _suspendedRounds; }
+        bool hasDispellableMagic() const;
+        bool hasRemovableSpellProtections() const;
+        void applyDisjunction();
+        bool isDisjoined() const { return _disjoined; }
+
+        static uint32_t getResistanceMode( const Spell & spell );
+
         bool isFlying() const;
+        bool isIgnoringMoat() const;
         bool isDoubleAttack() const;
         bool isRetaliationAllowed() const;
         // Checks whether this unit is forced to fight in melee (there is an enemy unit nearby)
@@ -143,7 +177,6 @@ namespace Battle
             return _isReflected;
         }
 
-        bool isHaveDamage() const;
         bool isOutOfCastleWalls() const;
 
         std::string String( const bool more = false ) const;
@@ -196,7 +229,7 @@ namespace Battle
         // is set to true, then the value of 'skipMovedCheck' doesn't matter.
         uint32_t GetSpeed( const bool skipStandingCheck, const bool skipMovedCheck ) const;
 
-        uint32_t GetDamage( const Unit & enemy, Rand::PCG32 & randomGenerator ) const;
+        uint32_t GetDamage( const Unit & enemy, Rand::PCG32 & randomGenerator, AttackType type = AttackType::AUTOMATIC ) const;
 
         // Returns the threat level of this unit, calculated as if it attacked the 'defender' unit. See
         // the implementation for details.
@@ -219,7 +252,12 @@ namespace Battle
 
         uint32_t GetHitPoints() const
         {
-            return _hitPoints;
+            return _hitPoints + _overhealHitPoints;
+        }
+
+        void setSimulatingTeleport( const bool enabled )
+        {
+            _simulatingTeleport = enabled;
         }
 
         // Returns the cost of this unit, suitable for calculating the cost of surrendering the army (see
@@ -233,11 +271,13 @@ namespace Battle
 
         bool isImmovable() const;
 
+        // Battle-long stat erosion, outside dispellable spell modes.
+        bool applyWasting( uint32_t attackReduction, uint32_t defenseReduction );
         uint32_t ApplyDamage( Unit & enemy, const uint32_t dmg, uint32_t & killed, uint32_t * ptrResurrected );
 
-        uint32_t CalculateMinDamage( const Unit & enemy ) const;
-        uint32_t CalculateMaxDamage( const Unit & enemy ) const;
-        uint32_t CalculateDamageUnit( const Unit & enemy, double dmg ) const;
+        uint32_t CalculateMinDamage( const Unit & enemy, AttackType type = AttackType::AUTOMATIC ) const;
+        uint32_t CalculateMaxDamage( const Unit & enemy, AttackType type = AttackType::AUTOMATIC ) const;
+        uint32_t CalculateDamageUnit( const Unit & enemy, double dmg, AttackType type = AttackType::AUTOMATIC ) const;
 
         // Returns average estimated damage the current unit can do for the specific enemy unit.
         uint32_t getPotentialDamage( const Unit & enemy ) const;
@@ -245,13 +285,14 @@ namespace Battle
         // Returns a very rough estimate of the retaliatory damage after this unit receives the damage of the specified value.
         // The returned value is not suitable for accurate calculations, but only for approximate comparison with other units
         // in similar circumstances.
-        uint32_t EstimateRetaliatoryDamage( const uint32_t damageTaken ) const;
+        uint32_t EstimateRetaliatoryDamage( uint32_t damageTaken, const Unit * opponent = nullptr ) const;
 
-        bool ApplySpell( const Spell & spell, const HeroBase * applyingHero, TargetInfo & target );
-        bool AllowApplySpell( const Spell & spell, const HeroBase * applyingHero, const bool forceApplyToAlly = false ) const;
+        bool ApplySpell( const Spell & spell, const HeroBase * applyingHero, TargetInfo & target, const Unit * creatureCaster = nullptr, uint32_t power = 0, uint32_t duration = 0 );
+        bool AllowApplySpell( const Spell & spell, const HeroBase * applyingHero, const bool forceApplyToAlly = false, const Unit * creatureCaster = nullptr ) const;
         std::vector<Spell> getCurrentSpellEffects() const;
 
         void PostAttackAction( const Unit & enemy );
+        void PostShotAction();
 
         // Sets whether a unit performs a retaliatory attack while being blinded (i.e. with reduced efficiency)
         void SetBlindRetaliation( const bool value )
@@ -260,7 +301,7 @@ namespace Battle
         }
 
         uint32_t CalculateSpellDamage( const Spell & spell, uint32_t spellPower, const HeroBase * applyingHero, const uint32_t targetDamage,
-                                       const bool ignoreDefendingHero ) const;
+                                       const bool ignoreDefendingHero, const bool ignoreSpellProtections = false, const Unit * creatureCaster = nullptr ) const;
 
         // Returns true if the animation was correctly changed and if it is valid.
         bool SwitchAnimation( const int rule, const bool reverse = false );
@@ -311,6 +352,24 @@ namespace Battle
         }
 
         uint32_t HowManyWillBeKilled( const uint32_t dmg ) const;
+        bool tryReturning();
+        bool hasReturned() const { return _returningUsed; }
+        uint32_t getBattleSettlementCount() const;
+        uint32_t getOnHitSpellPower( const int spellId = 0 ) const;
+        const fheroes2ex::UnitSpellcast * getSpellcasting() const;
+        uint32_t getSpellcastsUsed() const { return _spellcastsUsed; }
+        uint32_t getActiveSpellPower() const;
+        bool canCastOnAlly( const Unit & target ) const;
+        bool applyActiveSpell( Unit & target, const Spell & spell );
+        void consumeSpellcast() { ++_spellcastsUsed; }
+        void initializeSolmyr( uint32_t summonerPower );
+        bool isSolmyr() const { return GetID() == Monster::SOLMYR; }
+        Spell getSolmyrSpell() const;
+        uint32_t getSolmyrPower() const { return _solmyrPower; }
+        bool canSolmyrCast() const;
+        void finishSolmyrCast();
+        bool hasMagicArrows() const { return isAbilityPresent( fheroes2::MonsterAbilityType::MAGIC_ARROWS ); }
+        bool rollDodge( Rand::PCG32 & randomGenerator ) const;
 
         void setRetaliationAsCompleted();
 
@@ -318,9 +377,12 @@ namespace Battle
         bool UpdateDirection( const fheroes2::Rect & pos );
 
         void PostKilledAction();
+        void applyArtifactBattleBonuses( uint32_t duration = 10 );
 
-        uint32_t GetMagicResist( const Spell & spell, const HeroBase * applyingHero ) const;
-        Spell GetSpellMagic( Rand::PCG32 & randomGenerator ) const;
+        uint32_t GetMagicResist( const Spell & spell, const HeroBase * applyingHero, const Unit * creatureCaster = nullptr,
+                                 const bool ignoreSpellProtections = false ) const;
+        // Select at most one built-in on-hit effect using mutually exclusive probability ranges.
+        const fheroes2::MonsterAbility * rollOnHitAbility( Rand::PCG32 & randomGenerator ) const;
 
         const HeroBase * GetCommander() const;
         // If the color of the current unit is valid (i.e. this unit is not under the influence of a Berserker spell), then returns the commander of the army with the
@@ -349,16 +411,21 @@ namespace Battle
         AnimationState animation;
 
     private:
+        bool _isHealingBlocked() const { return _frostbitten || isDoomed() || hasMagicArrows(); }
+        void _dismissSummon();
+        void _applyBanishmentLosses();
         // Returns the count of killed troops.
         uint32_t _applyDamage( const uint32_t dmg );
         uint32_t _resurrect( const uint32_t points, const bool allowToExceedMaxCount, const bool isTemporary );
 
         // Applies a damage-causing spell to this unit.
-        void _spellApplyDamage( const Spell & spell, const uint32_t spellPower, const HeroBase * applyingHero, TargetInfo & target );
+        void _spellApplyDamage( const Spell & spell, const uint32_t spellPower, const HeroBase * applyingHero, TargetInfo & target, const Unit * creatureCaster );
         // Applies a restoring or reviving spell to this unit.
         void _spellRestoreAction( const Spell & spell, const uint32_t spellPoints, const HeroBase * applyingHero );
         // Applies a spell to this unit that changes its parameters.
         void _spellModesAction( const Spell & spell, uint32_t duration, const HeroBase * applyingHero );
+        void _healTopCreature( uint32_t points );
+        uint32_t _getOverhealLimit() const;
 
         // Adds a temporary affection (usually a spell effect) with the specified duration. Only one affection can be added.
         void _addAffection( const uint32_t mode, const uint32_t duration );
@@ -369,13 +436,24 @@ namespace Battle
 
         const uint32_t _uid{ 0 };
 
-        // The total number of hit points of the unit.
+        // Ordinary stack hit points and the excess HP on the top creature.
         uint32_t _hitPoints{ 0 };
+        uint32_t _overhealHitPoints{ 0 };
         const uint32_t _initialCount{ 0 };
         uint32_t _maxCount{ 0 };
         uint32_t _deadCount{ 0 };
         uint32_t _shotsLeft{ 0 };
         uint32_t _disruptingRaysNum{ 0 };
+        uint32_t _wastingAttack{ 0 }, _wastingDefense{ 0 };
+        bool _returningUsed{ false };
+        bool _frostbitten{ false };
+        uint32_t _doomedRounds{ 0 };
+        uint32_t _suspendedRounds{ 0 };
+        uint32_t _banishDamageOnReturn{ 0 };
+        bool _disjoined{ false };
+        uint32_t _spellcastsUsed{ 0 };
+        uint32_t _solmyrPower{ 0 };
+        bool _solmyrCastThisTurn{ false };
 
         Position _position;
         ModesAffected _affected;
@@ -387,5 +465,7 @@ namespace Battle
         bool _isReflected{ false };
         // Whether a unit performs a retaliatory attack while being blinded (i.e. with reduced efficiency)
         bool _blindRetaliation{ false };
+        bool _shieldCastleProtection{ false };
+        bool _simulatingTeleport{ false };
     };
 }

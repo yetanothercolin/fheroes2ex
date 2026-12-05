@@ -34,8 +34,11 @@
 #include "army_troop.h"
 #include "battle.h"
 #include "battle_cell.h"
+#include "battle_troop.h"
+#include "building_trade.h"
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
+#include "dialog_building_trade.h"
 #include "game_assets.h"
 #include "game_delays.h"
 #include "game_hotkeys.h"
@@ -60,6 +63,9 @@
 
 namespace
 {
+    constexpr uint32_t disjunctionIndicator = 0;
+    constexpr uint32_t doomIndicator = UINT32_MAX;
+    constexpr uint32_t suspensionIndicator = UINT32_MAX - 1;
     const int offsetXAmountBox = 80;
     const int offsetYAmountBox = 223;
     const int widthAmountBox = 125;
@@ -84,6 +90,10 @@ namespace
     Spell modeToSpell( const uint32_t modeId )
     {
         switch ( modeId ) {
+        case disjunctionIndicator:
+            return Spell::DISJUNCTION;
+        case Battle::SP_REGENERATION:
+            return Spell::REGENERATION;
         case Battle::SP_BLOODLUST:
             return Spell::BLOODLUST;
         case Battle::SP_BLESS:
@@ -100,6 +110,10 @@ namespace
             return Spell::STEELSKIN;
         case Battle::SP_ANTIMAGIC:
             return Spell::ANTIMAGIC;
+        case Battle::SP_RESIST_FIRE: return Spell::RESISTFIRE;
+        case Battle::SP_RESIST_WATER: return Spell::RESISTWATER;
+        case Battle::SP_RESIST_AIR: return Spell::RESISTAIR;
+        case Battle::SP_RESIST_EARTH: return Spell::RESISTEARTH;
         case Battle::SP_CURSE:
             return Spell::CURSE;
         case Battle::SP_SLOW:
@@ -286,6 +300,14 @@ namespace
     const fheroes2::Sprite & GetModesSprite( const uint32_t mod )
     {
         switch ( mod ) {
+        case disjunctionIndicator:
+            return Assets::getImage( ICN::SPELLINL, 20 );
+        case Battle::SP_REGENERATION:
+            return Assets::getImage( ICN::SPELLINL, 21 );
+        case doomIndicator:
+            return Assets::getImage( ICN::SPELLINL, 22 );
+        case suspensionIndicator:
+            return Assets::getImage( ICN::SPELLINL, 23 );
         case Battle::SP_BLOODLUST:
             return Assets::getImage( ICN::SPELLINL, 9 );
         case Battle::SP_BLESS:
@@ -302,6 +324,10 @@ namespace
             return Assets::getImage( ICN::SPELLINL, 14 );
         case Battle::SP_ANTIMAGIC:
             return Assets::getImage( ICN::SPELLINL, 12 );
+        case Battle::SP_RESIST_FIRE: return Assets::getImage( ICN::SPELLINL, 15 );
+        case Battle::SP_RESIST_WATER: return Assets::getImage( ICN::SPELLINL, 16 );
+        case Battle::SP_RESIST_AIR: return Assets::getImage( ICN::SPELLINL, 17 );
+        case Battle::SP_RESIST_EARTH: return Assets::getImage( ICN::SPELLINL, 18 );
         case Battle::SP_CURSE:
             return Assets::getImage( ICN::SPELLINL, 4 );
         case Battle::SP_SLOW:
@@ -316,6 +342,8 @@ namespace
             return Assets::getImage( ICN::SPELLINL, 6 );
         case Battle::SP_STONE:
             return Assets::getImage( ICN::SPELLINL, 11 );
+        case Battle::FROZEN:
+            return Assets::getImage( ICN::SPELLINL, 19 );
         default:
             break;
         }
@@ -323,27 +351,49 @@ namespace
         return Assets::getImage( ICN::UNKNOWN, 0 );
     }
 
-    std::vector<std::pair<fheroes2::Rect, Spell>> DrawBattleStats( const fheroes2::Point & dst, const Troop & b )
+    std::vector<std::pair<fheroes2::Rect, uint32_t>> DrawBattleStats( const fheroes2::Point & dst, const Troop & b )
     {
-        std::vector<std::pair<fheroes2::Rect, Spell>> output;
+        std::vector<std::pair<fheroes2::Rect, uint32_t>> output;
 
-        const std::array<uint32_t, 15> modes = { Battle::SP_BLOODLUST,    Battle::SP_BLESS,     Battle::SP_HASTE,     Battle::SP_SHIELD,   Battle::SP_STONESKIN,
+        const std::array<uint32_t, 24> modes = { Battle::SP_BLOODLUST,    Battle::SP_BLESS,     Battle::SP_HASTE,     Battle::SP_SHIELD,   Battle::SP_STONESKIN,
                                                  Battle::SP_DRAGONSLAYER, Battle::SP_STEELSKIN, Battle::SP_ANTIMAGIC, Battle::SP_CURSE,    Battle::SP_SLOW,
-                                                 Battle::SP_BERSERKER,    Battle::SP_HYPNOTIZE, Battle::SP_BLIND,     Battle::SP_PARALYZE, Battle::SP_STONE };
+                                                 Battle::SP_BERSERKER,    Battle::SP_HYPNOTIZE, Battle::SP_BLIND,     Battle::SP_PARALYZE, Battle::SP_STONE,
+                                                 Battle::SP_RESIST_FIRE, Battle::SP_RESIST_WATER, Battle::SP_RESIST_AIR, Battle::SP_RESIST_EARTH, Battle::FROZEN,
+                                                 Battle::SP_REGENERATION, disjunctionIndicator, doomIndicator, suspensionIndicator };
 
         int32_t ow = 0;
         int32_t spritesWidth = 0;
 
         std::vector<SpellInfo> spellsInfo;
         for ( const uint32_t mode : modes ) {
-            if ( !b.isModes( mode ) )
+            const auto & unit = static_cast<const Battle::Unit &>( b );
+            bool active;
+            uint32_t duration = 0;
+            switch ( mode ) {
+            case disjunctionIndicator:
+                active = unit.isDisjoined();
+                break;
+            case doomIndicator:
+                duration = unit.getDoomedRounds();
+                active = duration > 0;
+                break;
+            case suspensionIndicator:
+                duration = unit.getSuspendedRounds();
+                active = duration > 0;
+                break;
+            default:
+                active = mode == Battle::FROZEN ? unit.isFrostbitten() : b.isModes( mode );
+                duration = b.GetAffectedDuration( mode );
+                break;
+            }
+            if ( !active ) {
                 continue;
+            }
 
             const fheroes2::Sprite & sprite = GetModesSprite( mode );
             if ( sprite.empty() )
                 continue;
 
-            const uint32_t duration = b.GetAffectedDuration( mode );
             int offset = 0;
             if ( duration > 0 ) {
                 offset = duration >= 10 ? 12 : 7;
@@ -377,7 +427,7 @@ namespace
                 const fheroes2::Point imageOffset( ow, dst.y + maxSpriteHeight - sprite.height() );
 
                 fheroes2::Blit( sprite, display, imageOffset.x, imageOffset.y );
-                output.emplace_back( fheroes2::Rect( imageOffset.x, imageOffset.y, sprite.width(), sprite.height() ), modeToSpell( spell.mode ) );
+                output.emplace_back( fheroes2::Rect( imageOffset.x, imageOffset.y, sprite.width(), sprite.height() ), spell.mode );
 
                 if ( spell.duration > 0 ) {
                     const fheroes2::Text text( std::to_string( spell.duration ), fheroes2::FontType::smallWhite() );
@@ -405,7 +455,7 @@ namespace
                 const fheroes2::Point imageOffset( ow - sprite.width(), dst.y + maxSpriteHeight - sprite.height() );
 
                 fheroes2::Blit( sprite, display, imageOffset.x, imageOffset.y );
-                output.emplace_back( fheroes2::Rect( imageOffset.x, imageOffset.y, sprite.width(), sprite.height() ), modeToSpell( spellIt->mode ) );
+                output.emplace_back( fheroes2::Rect( imageOffset.x, imageOffset.y, sprite.width(), sprite.height() ), spellIt->mode );
 
                 if ( spellIt->duration > 0 ) {
                     const fheroes2::Text text( std::to_string( spellIt->duration ), fheroes2::FontType::smallWhite() );
@@ -428,7 +478,19 @@ namespace
         text.draw( pos.x, pos.y + 2, display );
 
         // Description.
-        const std::vector<std::string> descriptions = fheroes2::getMonsterPropertiesDescription( troop.GetID() );
+        const bool disjoined = troop.isBattle() && static_cast<const Battle::Unit &>( troop ).isDisjoined();
+        std::vector<std::string> descriptions = fheroes2::getMonsterPropertiesDescription( troop.GetID(), disjoined );
+        if ( troop.isBattle() ) {
+            const auto & unit = static_cast<const Battle::Unit &>( troop );
+            if ( unit.getSolmyrSpell().isValid() ) {
+                descriptions = { std::string( unit.getSolmyrSpell().GetName() ) + " (" + std::to_string( unit.getSpellcastsUsed() + 1 )
+                                     + "/3), Power " + std::to_string( unit.getSolmyrPower() ),
+                                 _( "On hit (20%): Halve stack." ), _( "Elemental immunity. Unstoppable." ) };
+            }
+        }
+        if ( troop.isBattle() && static_cast<const Battle::Unit &>( troop ).isFrostbitten() ) {
+            descriptions.insert( descriptions.begin(), _( "Frost penalties." ) );
+        }
         if ( !descriptions.empty() ) {
             const int32_t descriptionWidth = 210;
             const int32_t maximumRowCount = 3;
@@ -512,7 +574,7 @@ namespace
     }
 }
 
-int Dialog::ArmyInfo( const Troop & troop, int flags, bool isReflected, const int32_t windowOffsetY )
+int Dialog::ArmyInfo( const Troop & troop, int flags, bool isReflected, const int32_t windowOffsetY, fheroes2::BuildingTrade * upgradeTrade )
 {
     // Unit cannot be dismissed or upgraded during combat
     assert( !troop.isBattle() || !( flags & BUTTONS ) || !( flags & ( UPGRADE | DISMISS ) ) );
@@ -552,7 +614,7 @@ int Dialog::ArmyInfo( const Troop & troop, int flags, bool isReflected, const in
     const fheroes2::Point monsterStatOffset( pos_rt.x + 400, pos_rt.y + 37 );
     DrawMonsterStats( monsterStatOffset, troop, display );
 
-    std::vector<std::pair<fheroes2::Rect, Spell>> spellAreas;
+    std::vector<std::pair<fheroes2::Rect, uint32_t>> spellAreas;
 
     const fheroes2::Point battleStatOffset( pos_rt.x + 395, pos_rt.y + 184 );
     if ( troop.isBattle() ) {
@@ -639,7 +701,16 @@ int Dialog::ArmyInfo( const Troop & troop, int flags, bool isReflected, const in
 
             if ( UPGRADE_DISABLE & flags ) {
                 const fheroes2::Text description( _( "You can't afford to upgrade your troops!" ), fheroes2::FontType::normalWhite() );
-                fheroes2::showResourceMessage( fheroes2::Text( "", {} ), description, Dialog::OK, troop.GetTotalUpgradeCost() );
+                const bool canTrade = upgradeTrade != nullptr && upgradeTrade->markets() > 0;
+                if ( fheroes2::showResourceMessage( fheroes2::Text( "", {} ), description, canTrade ? Dialog::TRADE | Dialog::CANCEL : Dialog::OK,
+                                                   troop.GetTotalUpgradeCost() ) == Dialog::TRADE ) {
+                    std::string title = _( "Upgrade to %{monster}" );
+                    StringReplace( title, "%{monster}", troop.GetUpgrade().GetMultiName() );
+                    if ( fheroes2::showBuildingTrade( *upgradeTrade, title, _( "UPGRADE" ) ) ) {
+                        result = Dialog::UPGRADE;
+                        break;
+                    }
+                }
             }
             else {
                 const fheroes2::Text description( _( "Your troops can be upgraded, but it will cost you dearly. Do you wish to upgrade them?" ),
@@ -676,9 +747,35 @@ int Dialog::ArmyInfo( const Troop & troop, int flags, bool isReflected, const in
             fheroes2::showStandardTextMessage( _( "Dismiss" ), _( "Dismiss this army." ), 0 );
         }
 
+        const fheroes2::Rect abilitiesArea( pos_rt.x + 37, pos_rt.y + 185, 210, 3 * fheroes2::getFontHeight( fheroes2::FontSize::SMALL ) );
+        if ( le.isMouseRightButtonPressedInArea( abilitiesArea ) ) {
+            const auto & abilities = fheroes2::getMonsterData( troop.GetID() ).battleStats.abilities;
+            const auto effect = std::find( abilities.begin(), abilities.end(), fheroes2::MonsterAbilityType::EVIL_EYE );
+            if ( effect != abilities.end() ) {
+                std::string description = _( "Kills 1 creature per %{count} attackers, rounded up." );
+                StringReplace( description, "%{count}", effect->value );
+                fheroes2::showStandardTextMessage( _( "Evil Eye" ), description, Dialog::ZERO );
+            }
+        }
+
         for ( const auto & spellInfo : spellAreas ) {
             if ( le.isMouseRightButtonPressedInArea( spellInfo.first ) ) {
-                fheroes2::SpellDialogElement( spellInfo.second, nullptr ).showPopup( Dialog::ZERO );
+                if ( spellInfo.second == Battle::FROZEN ) {
+                    std::string description = _( "For the rest of this battle: 0 Defense, Slow, no retaliation, healing, regeneration or resurrection." );
+                    if ( troop.isModes( Battle::FROZEN ) ) {
+                        description = std::string( _( "Cannot act until damaged or the displayed duration expires." ) ) + "\n\n" + description;
+                    }
+                    fheroes2::showStandardTextMessage( _( "Frozen" ), description, Dialog::ZERO );
+                }
+                else if ( spellInfo.second == suspensionIndicator ) {
+                    fheroes2::showStandardTextMessage( _( "Suspended" ), _( "Cannot act or be targeted. Other troops can pass through this stack." ), Dialog::ZERO );
+                }
+                else if ( spellInfo.second == doomIndicator ) {
+                    fheroes2::showStandardTextMessage( _( "Doomed" ), _( "Top creature loses up to 25% of its max HP each round. Cannot heal." ), Dialog::ZERO );
+                }
+                else {
+                    fheroes2::SpellDialogElement( modeToSpell( spellInfo.second ), nullptr ).showPopup( Dialog::ZERO );
+                }
                 break;
             }
         }

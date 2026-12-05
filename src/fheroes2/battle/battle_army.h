@@ -83,7 +83,7 @@ namespace Battle
                     return [unitToRemove = std::get<0>( std::tie( filterParams... ) )]( const Unit * unit ) {
                         assert( unit != nullptr );
 
-                        return unit->isValid() && unit != unitToRemove;
+                        return unit->isValid() && !unit->isSuspended() && unit != unitToRemove;
                     };
                 }
                 else if constexpr ( filterType == FilterType::REMOVE_INVALID_UNITS_AND_UNITS_THAT_CHANGED_SIDES ) {
@@ -130,6 +130,11 @@ namespace Battle
         HeroBase * GetCommander();
         const HeroBase * GetCommander() const;
 
+        uint32_t getSpellCostReduction() const
+        {
+            return _spellCostReduction;
+        }
+
         const Units & getUnits() const;
 
         bool isValid( const bool considerBattlefieldArmy = true ) const;
@@ -139,6 +144,7 @@ namespace Battle
 
         uint32_t calculateNumberOfDeadUnitsForNecromancy() const;
         uint32_t calculateExperienceBasedOnLosses() const;
+        uint64_t calculateLostHitPoints() const;
 
         PlayerColor GetColor() const;
         int GetControl() const;
@@ -176,5 +182,6 @@ namespace Battle
 
         Army & army;
         std::vector<uint32_t> uids;
+        uint32_t _spellCostReduction{ 0 };
     };
 }

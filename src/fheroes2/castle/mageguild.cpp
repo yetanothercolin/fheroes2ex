@@ -36,6 +36,7 @@
 #include "heroes_base.h"
 #include "race.h"
 #include "rand.h"
+#include "scenario_rules.h"
 #include "serialize.h"
 #include "spell.h"
 #include "tools.h"
@@ -101,6 +102,12 @@ namespace
 
 void MageGuild::initialize( const int race, const bool hasLibrary )
 {
+    const auto & banned = fheroes2ex::ScenarioRules::get().learningBannedSpells();
+    if ( !banned.empty() ) {
+        initialize( race, hasLibrary, {}, std::vector<int32_t>( banned.begin(), banned.end() ) );
+        return;
+    }
+
     assert( CountBits( race ) == 1 && ( race & Race::ALL ) );
 
     _general.clear();
@@ -154,8 +161,7 @@ void MageGuild::initialize( const int race, const bool hasLibrary )
 
         std::vector<int32_t> allSpellsOfLevel = Spell::getAllSpellIdsSuitableForSpellBook( fheroes2::checkedCast<int>( level ).value() );
 
-        while ( freeSlots > 0 ) {
-            assert( !allSpellsOfLevel.empty() );
+        while ( freeSlots > 0 && !allSpellsOfLevel.empty() ) {
 
             const uint32_t spellIdx = Rand::Get( 0, fheroes2::checkedCast<uint32_t>( allSpellsOfLevel.size() - 1 ).value() );
             const Spell spell( allSpellsOfLevel[spellIdx] );
@@ -177,7 +183,7 @@ void MageGuild::initialize( const int race, const bool hasLibrary )
 
 void MageGuild::initialize( const int race, const bool hasLibrary, const std::map<uint8_t, int32_t> & mustHaveSpells, const std::vector<int32_t> & bannedSpells )
 {
-    if ( mustHaveSpells.empty() && bannedSpells.empty() ) {
+    if ( mustHaveSpells.empty() && bannedSpells.empty() && fheroes2ex::ScenarioRules::get().learningBannedSpells().empty() ) {
         // Fallback to original Mage Guild initialization.
         initialize( race, hasLibrary );
 
@@ -196,6 +202,8 @@ void MageGuild::initialize( const int race, const bool hasLibrary, const std::ma
     }
 
     std::set<int32_t> spellsInUse;
+    const auto & scenarioBans = fheroes2ex::ScenarioRules::get().learningBannedSpells();
+    spellsInUse.insert( scenarioBans.begin(), scenarioBans.end() );
 
     // Skip "banned" spells during random spells initialization.
     for ( auto spellId : bannedSpells ) {
@@ -222,7 +230,12 @@ void MageGuild::initialize( const int race, const bool hasLibrary, const std::ma
     addSpellsToVector( { Spell::DISPEL, Spell::MASSDISPEL, Spell::ANTIMAGIC, Spell::CURE }, guaranteedCancellationSpells );
 
     // Place the custom spells.
-    for ( const auto & [place, spellId] : mustHaveSpells ) {
+    std::set<int32_t> requiredSpells;
+    for ( const auto & [place, originalSpellId] : mustHaveSpells ) {
+        const int spellId = Spell( originalSpellId ).learningSpell().GetID();
+        if ( !requiredSpells.insert( spellId ).second ) continue;
+        if ( spellId != originalSpellId && ( std::find( _general.begin(), _general.end(), spellId ) != _general.end()
+                                           || std::find( _library.begin(), _library.end(), spellId ) != _library.end() ) ) continue;
         const uint8_t levelIndex = place / 10;
         const int32_t pos = place % 10;
 
@@ -256,10 +269,8 @@ void MageGuild::initialize( const int race, const bool hasLibrary, const std::ma
             hasGuaranteedCancellationSpell = true;
         }
 
-        if ( const auto [dummy, inserted] = spellsInUse.insert( spellId ); !inserted ) {
-            // The `mustHaveSpells` should not have duplicates.
-            assert( 0 );
-        }
+        // An explicit assignment can already be in the excluded random pool.
+        spellsInUse.insert( spellId );
     }
 
     const auto addSpell = [this, hasLibrary, &spellsInUse, &mageGuildLevels]( const Spell & spell ) {
@@ -330,8 +341,7 @@ void MageGuild::initialize( const int race, const bool hasLibrary, const std::ma
 
         std::vector<int32_t> allSpellsOfLevel = Spell::getAllSpellIdsSuitableForSpellBook( fheroes2::checkedCast<int>( level ).value(), spellsInUse );
 
-        while ( freeSlots > 0 ) {
-            assert( !allSpellsOfLevel.empty() );
+        while ( freeSlots > 0 && !allSpellsOfLevel.empty() ) {
 
             const uint32_t spellIdx = Rand::Get( 0, fheroes2::checkedCast<uint32_t>( allSpellsOfLevel.size() - 1 ).value() );
             const Spell spell( allSpellsOfLevel[spellIdx] );

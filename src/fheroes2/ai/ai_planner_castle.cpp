@@ -176,6 +176,10 @@ namespace
             return true;
         }
 
+        if ( Difficulty::allowAIToBuildCastleBuilding( Game::getDifficulty(), Game::isCampaign(), BUILD_STATUE ) && castle.BuyBuilding( BUILD_STATUE, true ) ) {
+            return true;
+        }
+
         const size_t neighbourRegions = world.getRegion( world.getTile( castle.GetIndex() ).GetRegion() ).getNeighboursCount();
         const bool islandOrPeninsula = neighbourRegions < 3;
 
@@ -311,6 +315,29 @@ void AI::Planner::updateKingdomBudget( const Kingdom & kingdom )
     }
 }
 
+bool AI::Planner::needsEmergencyCastleRecruitment( const Castle & castle ) const
+{
+    const auto threats = _imminentCastleThreats.find( castle.GetIndex() );
+    if ( threats == _imminentCastleThreats.end() ) {
+        return false;
+    }
+    for ( const int32_t index : threats->second ) {
+        const auto found = _enemyArmies.find( index );
+        if ( found == _enemyArmies.end() ) {
+            continue;
+        }
+        const EnemyArmy & enemy = found->second;
+        if ( !enemy.hero || !enemy.hero->isActive() || castle.isFriends( enemy.hero->GetColor() ) ) {
+            continue;
+        }
+        // Re-evaluate after ordinary recruits/upgrades and after each emergency purchase.
+        if ( castle.GetGarrisonStrength( enemy.hero ) < enemy.hero->GetArmy().GetStrength() ) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void AI::Planner::reinforceCastle( Castle & castle )
 {
     assert( castle.isControlAI() );
@@ -349,96 +376,107 @@ void AI::Planner::reinforceCastle( Castle & castle )
                                                            DWELLING_MONSTER5, DWELLING_UPGRADE4, DWELLING_MONSTER4, DWELLING_UPGRADE3,
                                                            DWELLING_MONSTER3, DWELLING_UPGRADE2, DWELLING_MONSTER2, DWELLING_MONSTER1 };
 
-    for ( const uint32_t dwelling : castleDwellings ) {
-        if ( !castle.isBuild( dwelling ) ) {
-            continue;
-        }
+    // Buy other troops first. Only a remaining imminent shortfall justifies spending on deferred units.
+    for ( const bool defenseOnlyPass : { false, true } ) {
+        for ( const uint32_t dwelling : castleDwellings ) {
+            if ( !castle.isBuild( dwelling ) ) {
+                continue;
+            }
 
-        const Monster monster( castle.GetRace(), dwelling );
+            const Monster monster( castle.GetRace(), dwelling );
+            const bool deferred = monster.isAIRecruitmentDeferred();
+            if ( deferred != defenseOnlyPass || ( deferred && !needsEmergencyCastleRecruitment( castle ) ) ) {
+                continue;
+            }
 
-        const uint32_t count = castle.getRecruitLimit( monster, castle.GetKingdom().GetFunds() );
-        if ( count == 0 ) {
-            continue;
-        }
+            const uint32_t count = castle.getRecruitLimit( monster, castle.GetKingdom().GetFunds() );
+            if ( count == 0 ) {
+                continue;
+            }
 
-        const Troop troop( monster, count );
-        if ( recruitMonster( troop ) ) {
-            continue;
-        }
+            const Troop troop( monster, count );
+            if ( recruitMonster( troop ) ) {
+                continue;
+            }
 
-        Troop * weakestTroop = nullptr;
+            Troop * weakestTroop = nullptr;
 
-        if ( guestHero ) {
-            Army & guestHeroArmy = guestHero->GetArmy();
+            if ( guestHero ) {
+                Army & guestHeroArmy = guestHero->GetArmy();
 
-            // If there is a guest hero in the castle, and there is no slot for a new unit, then we can try to free up a slot by transferring some unit to the guest hero
-            if ( [&castle = std::as_const( castle ), &garrison, &guestHero = std::as_const( *guestHero ), &guestHeroArmy]() {
-                     for ( size_t i = 0; i < garrison.Size(); ++i ) {
-                         Troop * garrisonTroop = garrison.GetTroop( i );
-                         // All garrison slots should be occupied here because we just couldn't find a place for a new unit
-                         assert( garrisonTroop != nullptr && garrisonTroop->isValid() );
+                // If there is a guest hero in the castle, and there is no slot for a new unit, then we can try to free up a slot by transferring some unit to the guest
+                // hero
+                if ( [&castle = std::as_const( castle ), &garrison, &guestHero = std::as_const( *guestHero ), &guestHeroArmy]() {
+                         for ( size_t i = 0; i < garrison.Size(); ++i ) {
+                             Troop * garrisonTroop = garrison.GetTroop( i );
+                             // All garrison slots should be occupied here because we just couldn't find a place for a new unit
+                             assert( garrisonTroop != nullptr && garrisonTroop->isValid() );
 
-                         if ( guestHeroArmy.JoinTroop( *garrisonTroop ) ) {
-                             DEBUG_LOG( DBG_AI, DBG_TRACE,
-                                        castle.GetName() << " transfers " << garrisonTroop->GetCount() << " " << garrisonTroop->GetPluralName( garrisonTroop->GetCount() )
-                                                         << " to the army of the guest hero " << guestHero.GetName() )
+                             if ( guestHeroArmy.JoinTroop( *garrisonTroop ) ) {
+                                 DEBUG_LOG( DBG_AI, DBG_TRACE,
+                                            castle.GetName()
+                                                << " transfers " << garrisonTroop->GetCount() << " " << garrisonTroop->GetPluralName( garrisonTroop->GetCount() )
+                                                << " to the army of the guest hero " << guestHero.GetName() )
 #ifndef WITH_DEBUG
-                             (void)castle;
-                             (void)guestHero;
+                                 (void)castle;
+                                 (void)guestHero;
 #endif
 
-                             garrisonTroop->Reset();
+                                 garrisonTroop->Reset();
 
-                             return true;
+                                 return true;
+                             }
                          }
-                     }
 
-                     return false;
-                 }() ) {
-                if ( !recruitMonster( troop ) ) {
-                    // We have just successfully transferred a unit from the garrison to the guest hero's army, but we still can't hire a new unit. This shouldn't happen.
-                    assert( 0 );
+                         return false;
+                     }() ) {
+                    if ( !recruitMonster( troop ) ) {
+                        // We have just successfully transferred a unit from the garrison to the guest hero's army, but we still can't hire a new unit. This shouldn't
+                        // happen.
+                        assert( 0 );
+                    }
+
+                    continue;
                 }
+
+                weakestTroop = guestHeroArmy.GetWeakestTroop();
+                // All slots in the guest hero's army should be occupied here because we just couldn't find a place for a new unit
+                assert( weakestTroop != nullptr );
+            }
+
+            {
+                Troop * weakestGarrisonTroop = garrison.GetWeakestTroop();
+                // All garrison slots should be occupied here because we just couldn't find a place for a new unit
+                assert( weakestGarrisonTroop != nullptr );
+
+                // We need to compare a strength of troops themselves here (excluding commanding hero's stats)
+                weakestTroop = weakestTroop && Troop( *weakestTroop ).GetStrength() < Troop( *weakestGarrisonTroop ).GetStrength() ? weakestTroop : weakestGarrisonTroop;
+            }
+
+            // If we still can't find a slot, let's try to dismiss the weakest unit of those that are present in the garrison and in the army of the guest hero - provided
+            // that it is weaker than the unit to hire
+
+            assert( weakestTroop != nullptr );
+
+            // We need to compare a strength of troops themselves here (excluding commanding hero's stats)
+            if ( Troop( *weakestTroop ).GetStrength() > troop.GetStrength() ) {
+                DEBUG_LOG( DBG_AI, DBG_TRACE,
+                           castle.GetName() << " skips hiring " << troop.GetCount() << " " << troop.GetPluralName( troop.GetCount() )
+                                            << " because the weakest unit consisting of " << weakestTroop->GetCount() << " "
+                                            << weakestTroop->GetPluralName( weakestTroop->GetCount() ) << " is stronger" )
 
                 continue;
             }
 
-            weakestTroop = guestHeroArmy.GetWeakestTroop();
-            // All slots in the guest hero's army should be occupied here because we just couldn't find a place for a new unit
-            assert( weakestTroop != nullptr );
-        }
-
-        {
-            Troop * weakestGarrisonTroop = garrison.GetWeakestTroop();
-            // All garrison slots should be occupied here because we just couldn't find a place for a new unit
-            assert( weakestGarrisonTroop != nullptr );
-
-            // We need to compare a strength of troops themselves here (excluding commanding hero's stats)
-            weakestTroop = weakestTroop && Troop( *weakestTroop ).GetStrength() < Troop( *weakestGarrisonTroop ).GetStrength() ? weakestTroop : weakestGarrisonTroop;
-        }
-
-        // If we still can't find a slot, let's try to dismiss the weakest unit of those that are present in the garrison and in the army of the guest hero - provided
-        // that it is weaker than the unit to hire
-
-        assert( weakestTroop != nullptr );
-
-        // We need to compare a strength of troops themselves here (excluding commanding hero's stats)
-        if ( Troop( *weakestTroop ).GetStrength() > troop.GetStrength() ) {
             DEBUG_LOG( DBG_AI, DBG_TRACE,
-                       castle.GetName() << " skips hiring " << troop.GetCount() << " " << troop.GetPluralName( troop.GetCount() )
-                                        << " because the weakest unit consisting of " << weakestTroop->GetCount() << " "
-                                        << weakestTroop->GetPluralName( weakestTroop->GetCount() ) << " is stronger" )
+                       castle.GetName() << " dismisses " << weakestTroop->GetCount() << " " << weakestTroop->GetPluralName( weakestTroop->GetCount() ) )
 
-            continue;
-        }
+            weakestTroop->Reset();
 
-        DEBUG_LOG( DBG_AI, DBG_TRACE, castle.GetName() << " dismisses " << weakestTroop->GetCount() << " " << weakestTroop->GetPluralName( weakestTroop->GetCount() ) )
-
-        weakestTroop->Reset();
-
-        if ( !recruitMonster( troop ) ) {
-            // We have just successfully dismissed a unit, but we still can't hire a new unit. This shouldn't happen.
-            assert( 0 );
+            if ( !recruitMonster( troop ) ) {
+                // We have just successfully dismissed a unit, but we still can't hire a new unit. This shouldn't happen.
+                assert( 0 );
+            }
         }
     }
 

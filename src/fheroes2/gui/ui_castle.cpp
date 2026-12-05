@@ -21,7 +21,9 @@
 #include "ui_castle.h"
 
 #include <array>
+#include <array>
 #include <cassert>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,7 @@
 #include "game_assets.h"
 #include "icn.h"
 #include "image.h"
+#include "image_palette.h"
 #include "logging.h"
 #include "race.h"
 #include "resource.h"
@@ -39,6 +42,61 @@
 
 namespace
 {
+    const fheroes2::Sprite & getGildedStatueImage( const int icnId, const fheroes2::Sprite & original )
+    {
+        static std::map<int, fheroes2::Sprite> cache;
+        const auto [entry, inserted] = cache.try_emplace( icnId, original );
+        auto & gilded = entry->second;
+        if ( !inserted ) {
+            return gilded;
+        }
+
+        const auto * palette = fheroes2::getRGBGamePalette();
+        static const auto goldPalette = []() {
+            const auto * source = fheroes2::getRGBGamePalette();
+            std::array<uint8_t, fheroes2::paletteSize> colors{};
+            for ( size_t i = 0; i < colors.size(); ++i ) {
+                const auto & rgb = source[i];
+                const int light = ( 30 * rgb.r + 59 * rgb.g + 11 * rgb.b ) / 100;
+                colors[i] = fheroes2::GetColorId( 23 + light * 232 / 63, 10 + light * 214 / 63, 2 + light * 124 / 63 );
+            }
+            return colors;
+        }();
+
+        const bool isSorceress = icnId == ICN::TWNSSTAT || icnId == ICN::TWNSEXT1;
+        const auto & silhouette = icnId == ICN::TWNSEXT1 ? Assets::getImage( ICN::TWNSSTAT, 0 ) : original;
+        for ( int y = 0; y < original.height(); ++y ) {
+            for ( int x = 0; x < original.width(); ++x ) {
+                const int pixel = y * original.width() + x;
+                if ( !original.singleLayer() && original.transform()[pixel] != 0 ) {
+                    continue;
+                }
+
+                const uint8_t color = original.image()[pixel];
+                if ( isSorceress && palette[color].g > palette[color].r ) {
+                    continue; // Grass around the pedestal.
+                }
+                if ( icnId == ICN::TWNWSTAT && palette[color].r > palette[color].b ) {
+                    continue; // The path leading to the Warlock statue.
+                }
+                if ( icnId == ICN::TWNSEXT1 ) {
+                    // Keep Crystal Garden pixels untouched, including plants drawn over the original statue sprite.
+                    const int statueX = original.x() + x - silhouette.x();
+                    const int statueY = original.y() + y - silhouette.y();
+                    if ( statueX < 0 || statueX >= silhouette.width() || statueY < 0 || statueY >= silhouette.height() ) {
+                        continue;
+                    }
+                    const int statuePixel = statueY * silhouette.width() + statueX;
+                    if ( silhouette.image()[statuePixel] != color || ( !silhouette.singleLayer() && silhouette.transform()[statuePixel] != 0 ) ) {
+                        continue;
+                    }
+                }
+                gilded.image()[pixel] = goldPalette[color];
+            }
+        }
+        return gilded;
+    }
+
     const int32_t originalCastleFlagStartColorId = 152;
     const int32_t originalCastleFlagColorLength = 16 + 7;
 
@@ -312,8 +370,11 @@ namespace fheroes2
     void drawCastleDialogBuilding( const int32_t icnId, const uint32_t icnIndex, const Castle & castle, const Point & offset, const Rect & renderArea,
                                    const uint8_t alpha )
     {
-        const fheroes2::Sprite & image
+        const fheroes2::Sprite & original
             = isImagePlayerColorDependent( icnId ) ? getModifiedByColorImage( icnId, icnIndex, castle.GetColor() ) : Assets::getImage( icnId, icnIndex );
+        const bool gilded = icnIndex == 0 && castle.hasGildedStatue()
+                            && ( icnId == Castle::GetICNBuilding( BUILD_STATUE, castle.GetRace() ) || icnId == ICN::TWNSEXT1 );
+        const fheroes2::Sprite & image = gilded ? getGildedStatueImage( icnId, original ) : original;
 
         const fheroes2::Rect imageRoi{ offset.x + image.x(), offset.y + image.y(), image.width(), image.height() };
         const fheroes2::Rect overlappedRoi = renderArea ^ imageRoi;

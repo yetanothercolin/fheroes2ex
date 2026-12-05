@@ -25,6 +25,7 @@
 
 #include "maps_fileinfo.h"
 #include "race.h"
+#include "scenario_rules.h"
 #include "translations.h"
 
 namespace
@@ -1096,6 +1097,11 @@ namespace fheroes2
 
     BuildingType getBuildingRequirement( const int race, const BuildingType building )
     {
+        return static_cast<BuildingType>( fheroes2ex::ScenarioRules::get().buildingRequirements( race, building, getOriginalBuildingRequirement( race, building ) ) );
+    }
+
+    BuildingType getOriginalBuildingRequirement( const int race, const BuildingType building )
+    {
         uint32_t requirement = 0;
 
         switch ( building ) {
@@ -1349,11 +1355,11 @@ namespace fheroes2
         return static_cast<BuildingType>( requirement );
     }
 
-    std::string getBuildingRequirementString( const int race, const BuildingType building )
+    std::string getBuildingRequirementString( const int race, const BuildingType building, const bool gildedStatue )
     {
         // prepare requirement build string
         std::string requirement;
-        const uint32_t requirementBuildingIds = fheroes2::getBuildingRequirement( race, building );
+        const uint32_t requirementBuildingIds = gildedStatue ? Castle::getGildedStatueRequirements( race ) : fheroes2::getBuildingRequirement( race, building );
         const char sep = '\n';
 
         for ( uint32_t itr = 0x00000001; itr; itr <<= 1 )

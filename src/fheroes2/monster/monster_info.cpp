@@ -33,6 +33,7 @@
 #include "m82.h"
 #include "monster.h"
 #include "race.h"
+#include "scenario_rules.h"
 #include "speed.h"
 #include "spell.h"
 #include "tools.h"
@@ -41,6 +42,35 @@
 namespace
 {
     std::vector<fheroes2::MonsterData> monsterData;
+    std::vector<fheroes2::MonsterData> originalMonsterData;
+
+    bool isUnaffectedByDamageRollSpell( const fheroes2::MonsterBattleStats & stats, const int spell )
+    {
+        return stats.damageMin > 0 && stats.damageMin == stats.damageMax
+               && ( spell == Spell::BLESS || spell == Spell::MASSBLESS || spell == Spell::CURSE || spell == Spell::MASSCURSE );
+    }
+
+    std::string describeOnHit( const uint32_t chance, const std::string & effect )
+    {
+        std::string text = _( "On hit (%{chance}%): %{effect}" );
+        StringReplace( text, "%{chance}", chance );
+        StringReplace( text, "%{effect}", effect );
+        return text;
+    }
+
+    std::string describeOnHitSpell( const Spell & spell )
+    {
+        switch ( spell.GetID() ) {
+        case Spell::DISPEL:
+            return _( "Dispel beneficial spells" );
+        case Spell::PARALYZE:
+            return _( "Paralysis" );
+        case Spell::BLOODLUST:
+            return _( "Bloodlust on self" );
+        default:
+            return spell.GetName();
+        }
+    }
 
     double getMonsterBaseStrength( const fheroes2::MonsterData & data )
     {
@@ -51,6 +81,12 @@ namespace
         const bool isArchers = ( battleStats.shots > 0 );
 
         double damagePotential = ( battleStats.damageMin + battleStats.damageMax ) / 2.0;
+        if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::MAGIC_ARROWS ) ) {
+            damagePotential = Spell( Spell::ARROW ).Damage() * 2.0;
+            if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::DODGE ) ) {
+                damagePotential *= 2.0;
+            }
+        }
 
         if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::DOUBLE_SHOOTING ) ) {
             // How can it be that this ability is assigned not to a shooter?
@@ -66,6 +102,12 @@ namespace
         if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::DOUBLE_DAMAGE_TO_UNDEAD ) ) {
             damagePotential *= 1.15; // 15% of all Monsters are Undead, deals double damage.
         }
+
+        if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::DOUBLE_DAMAGE_TO_DRAGONS ) ) {
+            damagePotential *= 1.06;
+        }
+        if ( const auto effect = std::find( abilities.begin(), abilities.end(), fheroes2::MonsterAbilityType::WASTING ); effect != abilities.end() )
+            damagePotential *= 1.0 + effect->percentage * ( effect->value + effect->secondaryValue ) / 1000.0;
 
         if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::TWO_CELL_MELEE_ATTACK ) ) {
             damagePotential *= 1.2;
@@ -101,8 +143,12 @@ namespace
         if ( fheroes2::isAbilityPresent( abilities, fheroes2::MonsterAbilityType::HP_DRAIN ) ) {
             monsterSpecial += 0.3;
         }
+        if ( const auto freeze = std::find( abilities.begin(), abilities.end(), fheroes2::MonsterAbilityType::FREEZE ); freeze != abilities.end() ) {
+            monsterSpecial += freeze->percentage / 100.0;
+        }
 
-        if ( const auto abilityIter = std::find( abilities.begin(), abilities.end(), fheroes2::MonsterAbilityType::SPELL_CASTER ); abilityIter != abilities.end() ) {
+        for ( auto abilityIter = abilities.begin(); abilityIter != abilities.end(); ++abilityIter ) {
+            if ( abilityIter->type != fheroes2::MonsterAbilityType::SPELL_CASTER ) continue;
             // This is a tricky evaluation. Spell casting ability depends on a type of spell and chance to inflict the spell.
             switch ( abilityIter->value ) {
             case Spell::PARALYZE:
@@ -116,8 +162,7 @@ namespace
                 monsterSpecial += abilityIter->percentage / 100.0 / 10.0;
                 break;
             default:
-                // Did you add a new spell casting ability? Add the logic above!
-                assert( 0 );
+                monsterSpecial += abilityIter->percentage / 100.0 / 2.0;
                 break;
             }
         }
@@ -384,7 +429,40 @@ namespace
         monsterData.reserve( Monster::MONSTER_COUNT );
 
         for ( int i = 0; i < Monster::MONSTER_COUNT; ++i ) {
+            if ( i == Monster::PHANTOM_ARCHER ) {
+                auto phantom = monsterData[Monster::RANGER];
+                phantom.icnId = ICN::PHANTOM_ARCHER;
+                phantom.battleStats = { 0, 0, 0, 0, 1, Speed::VERYFAST, 8, 0, {}, {} };
+                for ( const auto trait : { fheroes2::MonsterAbilityType::MAGIC_ARROWS, fheroes2::MonsterAbilityType::ELEMENTAL } ) {
+                    phantom.battleStats.abilities.emplace_back( trait );
+                }
+                phantom.battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::DODGE, 50, 0 );
+                phantom.generalStats = { gettext_noop( "Phantom Archer" ), gettext_noop( "Phantom Archers" ), 0, Race::NONE, 2, {} };
+                monsterData.push_back( std::move( phantom ) );
+                continue;
+            }
+            if ( i == Monster::SOLMYR ) {
+                auto solmyr = monsterData[Monster::GENIE];
+                solmyr.battleStats = { 15, 15, 20, 30, 300, Speed::VERYFAST, 0, 0, {}, {} };
+                solmyr.generalStats = { gettext_noop( "Solmyr" ), gettext_noop( "Solmyr" ), 0, Race::NONE, 6, {} };
+                monsterData.push_back( std::move( solmyr ) );
+                continue;
+            }
+            if ( i == Monster::FROST_WYRM ) {
+                auto wyrm = monsterData[Monster::BONE_DRAGON];
+                wyrm.icnId = ICN::FROST_WYRM;
+                wyrm.battleStats = { 20, 20, 70, 80, 1000, Speed::AVERAGE, 0, 0, {}, {} };
+                // A reward/explicit-map creature, without a recruitable dwelling or weekly growth.
+                wyrm.generalStats = { gettext_noop( "Frost Wyrm" ), gettext_noop( "Frost Wyrms" ), 0, Race::NONE, 6, {} };
+                monsterData.push_back( std::move( wyrm ) );
+                continue;
+            }
             monsterData.emplace_back( monsterIcnIds[i], binFileName[i], monsterSounds[i], monsterBattleStats[i], monsterGeneralStats[i] );
+        }
+
+        // Keep upgradeable stock unhired until its upgrade is available, except for emergency castle defense.
+        for ( const int unit : { Monster::GIANT, Monster::PALADIN, Monster::OGRE, Monster::ZOMBIE } ) {
+            monsterData[unit].generalStats.aiDefenseOnlyRecruitment = true;
         }
 
         // Add monster abilities and weaknesses.
@@ -514,6 +592,14 @@ namespace
         monsterData[Monster::BONE_DRAGON].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::FLYING );
         monsterData[Monster::BONE_DRAGON].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::MORAL_DECREMENT, 100, 1 );
 
+        for ( const auto ability : { fheroes2::MonsterAbilityType::UNDEAD, fheroes2::MonsterAbilityType::DRAGON,
+                                    fheroes2::MonsterAbilityType::DOUBLE_HEX_SIZE, fheroes2::MonsterAbilityType::FLYING,
+                                    fheroes2::MonsterAbilityType::FREEZE_IMMUNITY } ) {
+            monsterData[Monster::FROST_WYRM].battleStats.abilities.emplace_back( ability );
+        }
+        monsterData[Monster::FROST_WYRM].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::FREEZE, 30, 10 );
+        monsterData[Monster::FROST_WYRM].battleStats.weaknesses.emplace_back( fheroes2::MonsterWeaknessType::EXTRA_DAMAGE_FROM_CERTAIN_SPELL, 100, Spell::ARMAGEDDON );
+
         monsterData[Monster::ROGUE].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::NO_ENEMY_RETALIATION );
 
         monsterData[Monster::GHOST].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::SOUL_EATER );
@@ -522,6 +608,14 @@ namespace
 
         monsterData[Monster::GENIE].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::ENEMY_HALVING, 10, 0 );
         monsterData[Monster::GENIE].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::FLYING );
+        for ( const auto ability : { fheroes2::MonsterAbilityType::FLYING, fheroes2::MonsterAbilityType::ELEMENTAL_SPELL_IMMUNITY,
+                                    fheroes2::MonsterAbilityType::UNSTOPPABLE } ) {
+            monsterData[Monster::SOLMYR].battleStats.abilities.emplace_back( ability );
+        }
+        monsterData[Monster::SOLMYR].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::ENEMY_HALVING, 20, 0 );
+        for ( const int spell : { Spell::METEORSHOWER, Spell::ARMAGEDDON } ) {
+            monsterData[Monster::SOLMYR].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL, 100, spell );
+        }
 
         monsterData[Monster::MEDUSA].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::DOUBLE_HEX_SIZE );
         monsterData[Monster::MEDUSA].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::SPELL_CASTER, 20, Spell::PETRIFY );
@@ -541,6 +635,7 @@ namespace
 
         monsterData[Monster::EARTH_ELEMENT].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::ELEMENTAL );
         monsterData[Monster::EARTH_ELEMENT].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::EARTH_CREATURE );
+        monsterData[Monster::EARTH_ELEMENT].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL, 100, Spell::PETRIFY );
         monsterData[Monster::EARTH_ELEMENT].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL, 100, Spell::CHAINLIGHTNING );
         monsterData[Monster::EARTH_ELEMENT].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL, 100, Spell::ELEMENTALSTORM );
         monsterData[Monster::EARTH_ELEMENT].battleStats.abilities.emplace_back( fheroes2::MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL, 100, Spell::LIGHTNINGBOLT );
@@ -566,6 +661,8 @@ namespace
         }
 
         // TODO: verify that no duplicates of abilities and weaknesses exist.
+        originalMonsterData = monsterData;
+        fheroes2::refreshMonsterData();
     }
 
     void removeDuplicateSpell( std::set<int> & sortedSpellIds, const int massSpellId, const int spellId )
@@ -594,6 +691,28 @@ namespace
 
 namespace fheroes2
 {
+    void refreshMonsterData()
+    {
+        if ( originalMonsterData.empty() ) {
+            return;
+        }
+        monsterData = originalMonsterData;
+        for ( size_t i = 0; i < monsterData.size(); ++i ) {
+            auto & data = monsterData[i];
+            fheroes2ex::ScenarioRules::get().applyUnit( static_cast<int>( i ), data );
+            data.battleStats.monsterBaseStrength = getMonsterBaseStrength( data );
+        }
+    }
+
+    const MonsterData & getOriginalMonsterData( const int monsterId )
+    {
+        if ( originalMonsterData.empty() ) {
+            populateMonsterData();
+        }
+        assert( monsterId >= 0 && static_cast<size_t>( monsterId ) < originalMonsterData.size() );
+        return originalMonsterData.at( monsterId );
+    }
+
     const MonsterData & getMonsterData( const int monsterId )
     {
         if ( monsterData.empty() ) {
@@ -620,19 +739,26 @@ namespace fheroes2
         case MonsterAbilityType::DOUBLE_MELEE_ATTACK:
             return _( "Double strike" );
         case MonsterAbilityType::DOUBLE_DAMAGE_TO_UNDEAD:
-            return _( "Double damage to Undead" );
+            return _( "2x damage to undead" );
         case MonsterAbilityType::MAGIC_RESISTANCE:
             return std::to_string( ability.percentage ) + _( "% magic resistance" );
         case MonsterAbilityType::MIND_SPELL_IMMUNITY:
             return _( "Immune to Mind spells" );
+        case MonsterAbilityType::CONSTRUCT:
+            return _( "Construct" );
+        case MonsterAbilityType::UNSTOPPABLE:
+            return _( "Unstoppable" );
         case MonsterAbilityType::ELEMENTAL_SPELL_IMMUNITY:
-            return _( "Immune to Elemental spells" );
+            return _( "Immune to elemental spells" );
         case MonsterAbilityType::FIRE_SPELL_IMMUNITY:
-            return _( "Immune to Fire spells" );
+            return _( "Immune to fire spells" );
         case MonsterAbilityType::COLD_SPELL_IMMUNITY:
-            return _( "Immune to Cold spells" );
+            return _( "Immune to cold spells" );
         case MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL:
             if ( ability.percentage == 100 ) {
+                if ( ability.value == Spell::SLOW || ability.value == Spell::MASSSLOW ) {
+                    return _( "Immune to slow" );
+                }
                 return std::string( _( "Immune to " ) ) + Spell( ability.value ).GetName();
             }
             else {
@@ -648,30 +774,11 @@ namespace fheroes2
             return std::to_string( ability.percentage ) + str;
         }
         case MonsterAbilityType::SPELL_CASTER:
-            if ( ability.value == Spell::DISPEL ) {
-                return std::to_string( ability.percentage ) + _( "% chance to Dispel beneficial spells" );
-            }
-            else if ( ability.value == Spell::PARALYZE ) {
-                return std::to_string( ability.percentage ) + _( "% chance to Paralyze" );
-            }
-            else if ( ability.value == Spell::PETRIFY ) {
-                return std::to_string( ability.percentage ) + _( "% chance to Petrify" );
-            }
-            else if ( ability.value == Spell::BLIND ) {
-                return std::to_string( ability.percentage ) + _( "% chance to Blind" );
-            }
-            else if ( ability.value == Spell::CURSE ) {
-                return std::to_string( ability.percentage ) + _( "% chance to Curse" );
-            }
-            else {
-                std::string str = _( "% chance to cast %{spell} spell" );
-                StringReplace( str, "%{spell}", Spell( ability.value ).GetName() );
-                return std::to_string( ability.percentage ) + str;
-            }
+            return describeOnHit( ability.percentage, describeOnHitSpell( Spell( ability.value ) ) );
         case MonsterAbilityType::HP_REGENERATION:
-            return _( "HP regeneration" );
+            return _( "Regeneration" );
         case MonsterAbilityType::TWO_CELL_MELEE_ATTACK:
-            return _( "Two hexes attack" );
+            return _( "Two-hex attack" );
         case MonsterAbilityType::FLYING:
             return ignoreBasicAbilities ? "" : _( "Flyer" );
         case MonsterAbilityType::UNLIMITED_RETALIATION:
@@ -691,13 +798,61 @@ namespace fheroes2
         case MonsterAbilityType::AREA_SHOT:
             return _( "Cloud attack" );
         case MonsterAbilityType::MORAL_DECREMENT:
-            return _( "Decreases enemy's morale by " ) + std::to_string( ability.value );
+            return _( "Enemy Morale -" ) + std::to_string( ability.value );
         case MonsterAbilityType::ENEMY_HALVING:
-            return std::to_string( ability.percentage ) + _( "% chance to halve enemy" );
+            return describeOnHit( ability.percentage, _( "Halve stack" ) );
         case MonsterAbilityType::SOUL_EATER:
             return _( "Soul Eater" );
+        case MonsterAbilityType::DOUBLE_DAMAGE_TO_DRAGONS:
+            return _( "2x damage to dragons" );
+        case MonsterAbilityType::WASTING: {
+            std::string description;
+            if ( ability.value == ability.secondaryValue ) {
+                description = _( "On hit (%{chance}%): Wasting -%{amount} Atk / -%{amount} Def" );
+                StringReplace( description, "%{amount}", ability.value );
+            }
+            else if ( ability.value == 0 || ability.secondaryValue == 0 ) {
+                description = ability.value == 0 ? _( "On hit (%{chance}%): Wasting -%{amount} Def" ) : _( "On hit (%{chance}%): Wasting -%{amount} Atk" );
+                StringReplace( description, "%{amount}", ability.value == 0 ? ability.secondaryValue : ability.value );
+            }
+            else {
+                description = _( "On hit (%{chance}%): Wasting -%{attack} Atk / -%{defense} Def" );
+                StringReplace( description, "%{attack}", ability.value );
+                StringReplace( description, "%{defense}", ability.secondaryValue );
+            }
+            StringReplace( description, "%{chance}", ability.percentage );
+            return description;
+        }
+        case MonsterAbilityType::PATHFINDING_BONUS:
+            return "Pathfinding +" + std::to_string( ability.value );
+        case MonsterAbilityType::SCOUTING_BONUS:
+            return "Scouting +" + std::to_string( ability.value );
+        case MonsterAbilityType::EVIL_EYE:
+            return describeOnHit( ability.percentage, _( "Evil Eye" ) );
+        case MonsterAbilityType::MINIMUM_MORALE:
+            return ability.value == 1 ? _( "Good Morale" ) : std::string( _( "Good Morale" ) ) + " (+" + std::to_string( ability.value ) + ')';
+        case MonsterAbilityType::MINIMUM_LUCK:
+            return ability.value == 1 ? _( "Good Luck" ) : std::string( _( "Good Luck" ) ) + " (+" + std::to_string( ability.value ) + ')';
+        case MonsterAbilityType::RETURNING: {
+            std::string description = _( "Returns once with %{percent}% stack HP" );
+            StringReplace( description, "%{percent}", ability.percentage );
+            return description;
+        }
+        case MonsterAbilityType::FREEZE:
+            return describeOnHit( ability.percentage, _( "Freeze" ) );
+        case MonsterAbilityType::FREEZE_IMMUNITY:
+            return _( "Immune to Freeze" );
+        case MonsterAbilityType::MAGIC_ARROWS:
+            return _( "Shoots Magic Arrows" );
+        case MonsterAbilityType::DODGE: {
+            std::string description = _( "%{chance}% Dodge" );
+            StringReplace( description, "%{chance}", ability.percentage );
+            return description;
+        }
+        case MonsterAbilityType::DOOM_ON_HIT:
+            return describeOnHit( ability.percentage, _( "Doom" ) );
         case MonsterAbilityType::ELEMENTAL:
-            return ignoreBasicAbilities ? _( "No Morale" ) : _( "Elemental" );
+            return _( "Elemental" );
         case MonsterAbilityType::EARTH_CREATURE:
             return ignoreBasicAbilities ? "" : _( "Earth creature" );
         case MonsterAbilityType::AIR_CREATURE:
@@ -720,9 +875,9 @@ namespace fheroes2
         case MonsterWeaknessType::NONE:
             return ignoreBasicWeaknesses ? "" : _( "None" );
         case MonsterWeaknessType::DOUBLE_DAMAGE_FROM_FIRE_SPELLS:
-            return _( "Double damage from Fire spells" );
+            return _( "Double damage from fire spells" );
         case MonsterWeaknessType::DOUBLE_DAMAGE_FROM_COLD_SPELLS:
-            return _( "Double damage from Cold spells" );
+            return _( "Double damage from cold spells" );
         case MonsterWeaknessType::EXTRA_DAMAGE_FROM_CERTAIN_SPELL: {
             std::string str = _( "% damage from %{spell} spell" );
             StringReplace( str, "%{spell}", Spell( weakness.value ).GetName() );
@@ -792,7 +947,7 @@ namespace fheroes2
         return os.str();
     }
 
-    std::vector<std::string> getMonsterPropertiesDescription( const int monsterId )
+    std::vector<std::string> getMonsterPropertiesDescription( const int monsterId, const bool strippedProtections )
     {
         std::vector<std::string> output;
 
@@ -804,7 +959,10 @@ namespace fheroes2
                     result += ", ";
                 }
 
-                if ( sortedSpells[i] == Spell::LIGHTNINGBOLT ) {
+                if ( sortedSpells[i] == Spell::SLOW ) {
+                    result += _( "slow" );
+                }
+                else if ( sortedSpells[i] == Spell::LIGHTNINGBOLT ) {
                     result += _( "Lightning" );
                 }
                 else {
@@ -817,15 +975,104 @@ namespace fheroes2
             return result;
         };
 
+        if ( const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( monsterId ); patch && patch->openingBuff ) {
+            output.emplace_back( patch->openingBuff->name + '.' );
+        }
+        if ( const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( monsterId ); patch && patch->battleSpellCostReduction != 0 ) {
+            std::string description = _( "Combat spells cost %{amount} MP less." );
+            StringReplace( description, "%{amount}", patch->battleSpellCostReduction );
+            output.emplace_back( std::move( description ) );
+        }
+        if ( const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( monsterId ); patch && patch->spellcasting ) {
+            const auto & cast = *patch->spellcasting;
+            std::string description;
+            if ( cast.protect ) {
+                description = _( "Protect allies (%{casts})." );
+            }
+            else {
+                const Spell spell( cast.spell );
+                if ( cast.selfOnly ) {
+                    description = _( "Casts %{spell} on self (%{casts})." );
+                }
+                else if ( spell.isUndeadOnly() ) {
+                    description = _( "Casts %{spell} on allied undead (%{casts})." );
+                }
+                else {
+                    description = _( "Casts %{spell} on any ally (%{casts})." );
+                }
+                StringReplace( description, "%{spell}", spell.GetName() );
+            }
+            StringReplace( description, "%{casts}", cast.casts ? std::to_string( cast.casts ) + 'x' : _( "unlimited" ) );
+            output.emplace_back( std::move( description ) );
+        }
         const MonsterBattleStats & battleStats = getMonsterData( monsterId ).battleStats;
 
         {
             std::map<uint32_t, std::vector<int>> immuneToSpells;
             std::map<uint32_t, std::vector<int>> reducedDamageFromSpells;
+            const bool doubleDamageToBoth = isAbilityPresent( battleStats.abilities, MonsterAbilityType::DOUBLE_DAMAGE_TO_UNDEAD )
+                                            && isAbilityPresent( battleStats.abilities, MonsterAbilityType::DOUBLE_DAMAGE_TO_DRAGONS );
 
+            // Only built-in spells and Evil Eye share a roll. Other on-hit effects can trigger independently.
+            std::vector<std::string> exclusiveEffects;
+            uint32_t exclusiveChance = 0;
             for ( const MonsterAbility & ability : battleStats.abilities ) {
+                if ( ability.type == MonsterAbilityType::SPELL_CASTER ) {
+                    exclusiveEffects.emplace_back( describeOnHitSpell( Spell( ability.value ) ) );
+                    exclusiveChance += ability.percentage;
+                }
+            }
+            if ( const auto eye = std::find( battleStats.abilities.begin(), battleStats.abilities.end(), MonsterAbilityType::EVIL_EYE ); eye != battleStats.abilities.end() ) {
+                exclusiveEffects.emplace_back( _( "Evil Eye" ) );
+                exclusiveChance += eye->percentage;
+            }
+            bool describedExclusiveEffects = false;
+            uint32_t elementalDamagePercent = 0;
+            for ( const MonsterAbility & ability : battleStats.abilities ) {
+                if ( exclusiveEffects.size() > 1 && ( ability.type == MonsterAbilityType::SPELL_CASTER || ability.type == MonsterAbilityType::EVIL_EYE ) ) {
+                    if ( !describedExclusiveEffects ) {
+                        std::string effects = exclusiveEffects.front();
+                        for ( size_t i = 1; i < exclusiveEffects.size(); ++i ) {
+                            if ( i + 1 == exclusiveEffects.size() ) {
+                                effects += ( i == 1 ? _( " or " ) : _( ", or " ) );
+                            }
+                            else {
+                                effects += ", ";
+                            }
+                            effects += exclusiveEffects[i];
+                        }
+                        output.emplace_back( describeOnHit( std::min( 100U, exclusiveChance ), effects ) + '.' );
+                        describedExclusiveEffects = true;
+                    }
+                    continue;
+                }
+                if ( isAbilityPresent( battleStats.abilities, MonsterAbilityType::CONSTRUCT )
+                     && ( ability.type == MonsterAbilityType::ELEMENTAL || ability.type == MonsterAbilityType::MIND_SPELL_IMMUNITY ) ) {
+                    continue;
+                }
+                if ( strippedProtections && ( ability.type == MonsterAbilityType::MAGIC_RESISTANCE
+                                              || ability.type == MonsterAbilityType::ELEMENTAL_SPELL_DAMAGE_REDUCTION
+                                              || ability.type == MonsterAbilityType::CERTAIN_SPELL_DAMAGE_REDUCTION ) ) {
+                    continue;
+                }
+                if ( doubleDamageToBoth ) {
+                    if ( ability.type == MonsterAbilityType::DOUBLE_DAMAGE_TO_UNDEAD ) {
+                        output.emplace_back( _( "2x damage to undead and dragons." ) );
+                        continue;
+                    }
+                    if ( ability.type == MonsterAbilityType::DOUBLE_DAMAGE_TO_DRAGONS ) {
+                        continue;
+                    }
+                }
                 if ( ability.type == MonsterAbilityType::IMMUNE_TO_CERTAIN_SPELL ) {
-                    immuneToSpells[ability.percentage].emplace_back( ability.value );
+                    if ( !isUnaffectedByDamageRollSpell( battleStats, ability.value ) ) {
+                        immuneToSpells[ability.percentage].emplace_back( ability.value );
+                    }
+                    continue;
+                }
+
+                if ( ability.type == MonsterAbilityType::ELEMENTAL_SPELL_DAMAGE_REDUCTION ) {
+                    elementalDamagePercent = ability.percentage;
                     continue;
                 }
 
@@ -844,6 +1091,21 @@ namespace fheroes2
 
                 output.emplace_back( ( percentage == 100 ? _( "Immune to " ) : std::to_string( percentage ) + _( "% immunity to " ) )
                                      + listSpells( replaceMassSpells( spells ) ) );
+            }
+
+            if ( elementalDamagePercent > 0 ) {
+                std::string description;
+                const auto matchingSpells = reducedDamageFromSpells.find( elementalDamagePercent );
+                if ( matchingSpells != reducedDamageFromSpells.end() ) {
+                    description = _( "%{percent}% damage from elemental spells and %{spells}" );
+                    StringReplace( description, "%{spells}", listSpells( replaceMassSpells( matchingSpells->second ) ) );
+                    reducedDamageFromSpells.erase( matchingSpells );
+                }
+                else {
+                    description = _( "%{percent}% damage from elemental spells." );
+                }
+                StringReplace( description, "%{percent}", elementalDamagePercent );
+                output.emplace_back( std::move( description ) );
             }
 
             for ( const auto & [percentage, spells] : reducedDamageFromSpells ) {
@@ -877,18 +1139,29 @@ namespace fheroes2
         return output;
     }
 
-    uint32_t getSpellResistance( const int monsterId, const int spellId )
+    uint32_t getSpellResistance( const int monsterId, const int spellId, const bool bypassMagicResistance, const bool treatedAsUndead,
+                                 const bool strippedProtections )
     {
-        const std::vector<MonsterAbility> & abilities = getMonsterData( monsterId ).battleStats.abilities;
+        const MonsterBattleStats & stats = getMonsterData( monsterId ).battleStats;
+        if ( isUnaffectedByDamageRollSpell( stats, spellId ) ) {
+            return 100;
+        }
 
+        const std::vector<MonsterAbility> & abilities = stats.abilities;
         Spell spell( spellId );
+        const bool undead = treatedAsUndead || std::find( abilities.begin(), abilities.end(), MonsterAbilityType::UNDEAD ) != abilities.end();
+
+        if ( spell.isDisabling() && spell.Level() <= 2 && isAbilityPresent( abilities, MonsterAbilityType::UNSTOPPABLE ) ) {
+            return 100;
+        }
 
         if ( spell.isMindInfluence() ) {
+            if ( isAbilityPresent( abilities, MonsterAbilityType::CONSTRUCT ) ) return 100;
             if ( std::find( abilities.begin(), abilities.end(), MonsterAbilityType::MIND_SPELL_IMMUNITY ) != abilities.end() ) {
                 return 100;
             }
 
-            if ( std::find( abilities.begin(), abilities.end(), MonsterAbilityType::UNDEAD ) != abilities.end() ) {
+            if ( undead ) {
                 return 100;
             }
 
@@ -897,11 +1170,11 @@ namespace fheroes2
             }
         }
 
-        if ( spell.isAliveOnly() && std::find( abilities.begin(), abilities.end(), MonsterAbilityType::UNDEAD ) != abilities.end() ) {
+        if ( spell.isAliveOnly() && undead ) {
             return 100;
         }
 
-        if ( spell.isUndeadOnly() && std::find( abilities.begin(), abilities.end(), MonsterAbilityType::UNDEAD ) == abilities.end() ) {
+        if ( spell.isUndeadOnly() && !undead ) {
             return 100;
         }
 
@@ -920,7 +1193,7 @@ namespace fheroes2
         uint32_t spellResistance = 0;
 
         // Find magic immunity for every spell.
-        if ( const auto abilityIter = std::find( abilities.begin(), abilities.end(), MonsterAbilityType::MAGIC_RESISTANCE ); abilityIter != abilities.end() ) {
+        if ( const auto abilityIter = std::find( abilities.begin(), abilities.end(), MonsterAbilityType::MAGIC_RESISTANCE ); !strippedProtections && !bypassMagicResistance && abilityIter != abilities.end() ) {
             if ( abilityIter->percentage == 100 ) {
                 // Immune to everything.
                 return 100;

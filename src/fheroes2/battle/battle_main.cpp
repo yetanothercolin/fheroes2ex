@@ -22,6 +22,7 @@
  ***************************************************************************/
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +52,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "settings.h"
+#include "scenario_rules.h"
 #include "skill.h"
 #include "spell.h"
 #include "spell_storage.h"
@@ -68,6 +70,7 @@ namespace
 
     std::vector<Artifact *> planArtifactTransfer( const BagArtifacts & winnerBag, BagArtifacts & loserBag )
     {
+        const bool ultimateArtifactsVanish = fheroes2ex::ScenarioRules::get().ultimateArtifactsVanishOnDefeat();
         size_t availableArtifactSlots = std::count_if( winnerBag.begin(), winnerBag.end(), []( const Artifact & art ) { return !art.isValid(); } );
 
         std::vector<Artifact *> artifacts;
@@ -85,7 +88,7 @@ namespace
                 continue;
             }
 
-            if ( art.isUltimate() ) {
+            if ( ultimateArtifactsVanish && art.isUltimate() ) {
                 ultimateArtifacts.push_back( &art );
             }
             else {
@@ -95,7 +98,7 @@ namespace
             --availableArtifactSlots;
         }
 
-        // Put all the ultimate artifacts at the end.
+        // Show disappearing artifacts after the captured ones.
         artifacts.insert( artifacts.end(), ultimateArtifacts.begin(), ultimateArtifacts.end() );
 
         return artifacts;
@@ -117,14 +120,13 @@ namespace
 
     void transferArtifacts( BagArtifacts & winnerBag, BagArtifacts & loserBag )
     {
+        const bool ultimateArtifactsVanish = fheroes2ex::ScenarioRules::get().ultimateArtifactsVanishOnDefeat();
         for ( Artifact * art : planArtifactTransfer( winnerBag, loserBag ) ) {
             assert( art != nullptr && isArtifactSuitableForTransfer( *art ) );
 
-            // Ultimate artifacts never go to the winner.
-            if ( !art->isUltimate() ) {
-                if ( !winnerBag.PushArtifact( *art ) ) {
-                    assert( 0 );
-                }
+            if ( !( ultimateArtifactsVanish && art->isUltimate() ) && !winnerBag.PushArtifact( *art ) ) {
+                assert( 0 );
+                continue;
             }
 
             *art = Artifact::UNKNOWN;
@@ -189,8 +191,12 @@ namespace
         const Skill::Secondary eagleeye( Skill::Secondary::EAGLE_EYE, hero.GetLevelSkill( Skill::Secondary::EAGLE_EYE ) );
 
         // filter spells
-        for ( const Spell & sp : spells ) {
-            if ( hero.HaveSpell( sp ) ) {
+        SpellStorage learningSpells;
+        for ( const Spell & spell : spells ) {
+            learningSpells.Append( spell.learningSpell() );
+        }
+        for ( const Spell & sp : learningSpells ) {
+            if ( hero.HaveSpell( sp ) || fheroes2ex::ScenarioRules::get().isSpellLearningBanned( sp.GetID() ) ) {
                 continue;
             }
 
@@ -233,21 +239,14 @@ namespace
 
     void necromancySkillAction( HeroBase & hero, const uint32_t enemyTroopsKilled, const bool isControlHuman )
     {
-        Army & army = hero.GetArmy();
-
-        if ( 0 == enemyTroopsKilled || ( army.isFullHouse() && !army.HasMonster( Monster::SKELETON ) ) )
-            return;
-
-        const uint32_t necromancyPercent = GetNecromancyPercent( hero );
-
-        const uint32_t raiseCount = std::max<uint32_t>( ( enemyTroopsKilled * necromancyPercent ) / 100, 1U );
-        army.JoinTroop( Monster::SKELETON, raiseCount, false );
+        const uint32_t raiseCount = hero.raiseNecromancyTroops( enemyTroopsKilled );
+        if ( raiseCount == 0 ) return;
 
         if ( isControlHuman ) {
-            Battle::Arena::DialogBattleNecromancy( raiseCount );
+            Battle::Arena::DialogBattleNecromancy( raiseCount, hero.getNecromancyCreatureId() );
         }
 
-        DEBUG_LOG( DBG_BATTLE, DBG_TRACE, "raise: " << raiseCount << " skeletons" )
+        DEBUG_LOG( DBG_BATTLE, DBG_TRACE, "raise: " << raiseCount << " " << Monster( hero.getNecromancyCreatureId() ).GetMultiName() )
     }
 
     Kingdom * getKingdomOfCommander( const HeroBase * commander )
@@ -286,6 +285,51 @@ namespace
 
         assert( kingdom->GetFunds() == initialFunds );
     }
+}
+
+SpellStorage Battle::learnSpellsAtBattleStart( HeroBase & hero, const HeroBase & opponent, Rand::PCG32 & randomGenerator )
+{
+    SpellStorage learned;
+    const int divination = hero.GetLevelSkill( Skill::Secondary::DIVINATION );
+    if ( divination >= Skill::Level::BASIC && divination <= Skill::Level::EXPERT && hero.isHeroes() && opponent.isHeroes()
+         && hero.HaveSpellBook() && opponent.HaveSpellBook() ) {
+        SpellStorage available;
+        const int wisdomLimit = hero.GetLevelSkill( Skill::Secondary::WISDOM ) + 2;
+        for ( const Spell & known : opponent.getMagicBookSpells() ) {
+            const Spell spell = known.learningSpell();
+            if ( spell.isValid() && spell.isCombat() && spell != Spell::SUMMONGENIE && spell.Level() <= wisdomLimit
+                 && opponent.HaveSpell( known, true ) && opponent.HaveSpell( spell, true ) && !hero.HaveSpell( spell, true ) ) available.Append( spell );
+        }
+        std::sort( available.begin(), available.end(), []( const Spell & a, const Spell & b ) { return a.GetID() < b.GetID(); } );
+        for ( int slot = 0; slot < divination; ++slot ) {
+            SpellStorage choices;
+            for ( int level = slot + 3; level >= 1 && choices.empty(); --level ) {
+                for ( const Spell & spell : available ) if ( spell.Level() == level ) choices.Append( spell );
+            }
+            if ( choices.empty() ) continue;
+            const Spell selected = choices.size() == 1 ? choices.front() : Rand::GetWithGen( choices, randomGenerator );
+            // Wisdom was checked above. Generation restrictions and Medusa's
+            // builtin-only default do not block copying a permanent book entry.
+            hero.AppendSpellToBook( selected, true );
+            learned.Append( selected ); available.removeSpell( selected );
+        }
+        return learned;
+    }
+    return learned;
+}
+
+void Battle::showDivinationLearningDialog( const HeroBase & hero, const SpellStorage & learned )
+{
+    if ( learned.empty() ) return;
+    std::string message = _( "%{hero} learns the following spells from the opposing hero at the start of battle:" );
+    StringReplace( message, "%{hero}", hero.GetName() );
+    std::vector<fheroes2::SpellDialogElement> icons;
+    icons.reserve( learned.size() );
+    for ( const auto & spell : learned ) { message += "\n" + std::string( spell.GetName() ); icons.emplace_back( spell, &hero ); }
+    std::vector<const fheroes2::DialogElement *> elements;
+    for ( const auto & icon : icons ) elements.push_back( &icon );
+    Game::PlayPickupSound();
+    fheroes2::showStandardTextMessage( _( "Divination" ), std::move( message ), Dialog::OK, elements );
 }
 
 Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex )
@@ -384,9 +428,11 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
 
     const uint32_t battleSeed = computeBattleSeed( tileIndex, world.GetMapSeed(), attackingArmy, defendingArmy );
 
+    bool openingLearningAnnounced = false;
     while ( true ) {
         Rand::PCG32 randomGenerator( battleSeed );
-        Arena arena( attackingArmy, defendingArmy, tileIndex, showBattle, randomGenerator );
+        Arena arena( attackingArmy, defendingArmy, tileIndex, showBattle, randomGenerator, !openingLearningAnnounced );
+        openingLearningAnnounced = true;
 
         DEBUG_LOG( DBG_BATTLE, DBG_INFO, "attacking army: " << attackingArmy.String() )
         DEBUG_LOG( DBG_BATTLE, DBG_INFO, "defending army: " << defendingArmy.String() )
@@ -414,6 +460,7 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
                                            !showBattle ) ) {
             // If dialog returns true we will restart battle in manual mode
             showBattle = true;
+            arena.undoOpeningSpellLearning();
 
             // Reset the state of army commanders and the state of their kingdoms' finances (one of them could spend gold to surrender, and the other could accept this
             // gold). Please note that heroes can also surrender to castle captains.
@@ -453,6 +500,7 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
             }
         }
 
+        const uint64_t casualtyHitPoints = arena.getAttackingForce().calculateLostHitPoints() + arena.getDefendingForce().calculateLostHitPoints();
         arena.getAttackingForce().syncOriginalArmy();
         arena.getDefendingForce().syncOriginalArmy();
 
@@ -467,8 +515,18 @@ Battle::Result Battle::Loader( Army & attackingArmy, Army & defendingArmy, const
             eagleEyeSkillAction( *winnerHero, arena.GetUsedSpells(), winnerHero->isControlHuman(), randomGenerator );
         }
 
-        if ( winnerHero && winnerHero->GetLevelSkill( Skill::Secondary::NECROMANCY ) ) {
-            necromancySkillAction( *winnerHero, result.numOfDeadUnitsForNecromancy, winnerHero->isControlHuman() );
+        if ( winnerHero ) {
+            const Troop raised = winnerHero->raiseSwordTroops( casualtyHitPoints );
+            if ( raised.isValid() && winnerHero->isControlHuman() ) {
+                const std::string message = raised.GetID() == Monster::PHOENIX
+                    ? _( "Phoenixes flock to you, following the ashes left by Armageddon's Blade" )
+                    : _( "Great and terrible wyrms burst from the ground beneath the dead, they acknowledge your authority as the bearer of the Sword of Frost" );
+                const fheroes2::MonsterDialogElement creature( raised.GetMonster() );
+                fheroes2::showStandardTextMessage( std::to_string( raised.GetCount() ) + " " + raised.GetName(), message, Dialog::OK, { &creature } );
+            }
+            else if ( !raised.isValid() && winnerHero->getEffectiveSecondarySkillLevel( Skill::Secondary::NECROMANCY ) ) {
+                necromancySkillAction( *winnerHero, result.numOfDeadUnitsForNecromancy, winnerHero->isControlHuman() );
+            }
         }
 
         break;

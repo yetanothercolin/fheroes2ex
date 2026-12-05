@@ -61,6 +61,7 @@
 #include "players.h"
 #include "race.h"
 #include "resource.h"
+#include "scenario_rules.h"
 #include "screen.h"
 #include "settings.h"
 #include "tools.h"
@@ -678,6 +679,7 @@ bool Battle::Arena::DialogBattleSummary( const Result & res, const std::vector<A
             return false;
         }
         const bool isWinnerHuman = winner && winner->isControlHuman();
+        const bool ultimateArtifactsVanish = fheroes2ex::ScenarioRules::get().ultimateArtifactsVanishOnDefeat();
 
         // Nothing to do if the AI won and there are no Ultimate Artifacts.
         if ( !isWinnerHuman && !loser->GetBagArtifacts().ContainUltimateArtifact() ) {
@@ -707,17 +709,18 @@ bool Battle::Arena::DialogBattleSummary( const Result & res, const std::vector<A
                 continue;
             }
 
+            const bool vanishes = art.isUltimate() && ultimateArtifactsVanish;
+
             // If two identical artifacts go in a row, then we do not need to redraw anything, but only play the sound if necessary.
             if ( prevArtifactId == art.GetID() ) {
-                // Sound is never played for Ultimate Artifact messages.
-                if ( isWinnerHuman && !art.isUltimate() ) {
+                if ( isWinnerHuman && !vanishes ) {
                     Game::PlayPickupSound();
                 }
             }
             else {
                 const char * const artName = art.GetName();
 
-                if ( !art.isUltimate() ) {
+                if ( isWinnerHuman && !vanishes ) {
                     // Only draw the regular artifact header once.
                     if ( !needHeaderRedraw ) {
                         artMsg = _( "You have captured an enemy artifact!" );
@@ -730,11 +733,13 @@ bool Battle::Arena::DialogBattleSummary( const Result & res, const std::vector<A
                     Game::PlayPickupSound();
                 }
                 else {
-                    // Ultimate artifacts are always displayed after all the regular artifacts.
                     if ( needHeaderRedraw ) {
                         artifactHeader.restore();
                     }
-                    if ( isWinnerHuman ) {
+                    if ( !vanishes ) {
+                        artMsg = _( "Your enemy has captured %{name}!" );
+                    }
+                    else if ( isWinnerHuman ) {
                         artMsg = _( "As you reach for the %{name}, it mysteriously disappears." );
                     }
                     else {
@@ -783,7 +788,7 @@ bool Battle::Arena::DialogBattleSummary( const Result & res, const std::vector<A
     return false;
 }
 
-void Battle::Arena::DialogBattleNecromancy( const uint32_t raiseCount )
+void Battle::Arena::DialogBattleNecromancy( const uint32_t raiseCount, const int monsterId )
 {
     // Set the cursor image. This dialog does not require a cursor restorer.
     Cursor::Get().SetThemes( Cursor::POINTER );
@@ -809,7 +814,7 @@ void Battle::Arena::DialogBattleNecromancy( const uint32_t raiseCount )
     const fheroes2::Text titleBox( _( "Necromancy!" ), fheroes2::FontType::normalYellow() );
     titleBox.draw( roi.x, yOffset, roi.width, display );
 
-    const Monster mons( Monster::SKELETON );
+    const Monster mons( monsterId );
     std::string msg = _( "Practicing the dark arts of necromancy, you are able to raise %{count} of the enemy's dead to return under your service as %{monster}." );
     StringReplace( msg, "%{count}", raiseCount );
     StringReplace( msg, "%{monster}", mons.GetPluralName( raiseCount ) );
@@ -885,7 +890,7 @@ int Battle::Arena::DialogBattleHero( HeroBase & hero, const bool buttons, Status
 
     std::string str = hero.isCaptain() ? _( "Captain of %{name}" ) : _( "%{name} the %{race}" );
     StringReplace( str, "%{name}", hero.GetName() );
-    StringReplace( str, "%{race}", Race::String( hero.GetRace() ) );
+    StringReplace( str, "%{race}", hero.getClassName() );
     fheroes2::Text text( str, fheroes2::FontType::smallWhite() );
     fheroes2::Point tp{ pos_rt.x + ( pos_rt.width - text.width() ) / 2, pos_rt.y + 11 };
     text.draw( tp.x, tp.y + 2, display );

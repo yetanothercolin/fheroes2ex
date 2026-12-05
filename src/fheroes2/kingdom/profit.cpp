@@ -30,14 +30,15 @@
 #include "race.h"
 #include "resource.h"
 
-Funds ProfitConditions::FromBuilding( uint32_t building, int race )
+Funds ProfitConditions::FromBuilding( const uint32_t building, const int race, const bool gildedStatue )
 {
     switch ( building ) {
     case BUILD_CASTLE:
         return Funds( Cost{ 1000, 0, 0, 0, 0, 0, 0 } );
     case BUILD_TENT:
-    case BUILD_STATUE:
         return Funds( Cost{ 250, 0, 0, 0, 0, 0, 0 } );
+    case BUILD_STATUE:
+        return Funds( Cost{ static_cast<uint16_t>( gildedStatue ? 1000 : 250 ), 0, 0, 0, 0, 0, 0 } );
     case BUILD_SPEC:
         if ( race == Race::WRLK )
             return Funds( Cost{ 500, 0, 0, 0, 0, 0, 0 } );

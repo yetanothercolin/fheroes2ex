@@ -54,8 +54,14 @@ namespace AI
     // Performs the pre-battle arrangement of the given army, see the implementation for details
     void OptimizeTroopsOrder( Army & army );
 
-    // Transfers the slowest troops from the hero's army to the garrison to try to get a movement bonus on the next turn
-    void transferSlowestTroopsToGarrison( Heroes * hero, Castle * castle );
+    // Raw troop value of several weeks of a fully developed town under the current rules.
+    double largeArmyThreshold( const Heroes & hero );
+    // Both preview and execution use the same voluntary-transfer policy.
+    double heroArmyTransferValue( const Heroes & giver, const Heroes & taker );
+    void transferHeroArmy( Heroes & giver, Heroes & taker );
+
+    // Leaves slower troops in the garrison if doing so achieves the required gain in daily land movement.
+    bool transferSlowestTroopsToGarrison( Heroes * hero, Castle * castle, uint32_t minimumGain = 1 );
 
     // Calculates a marketplace transaction, after which the kingdom would be able to make a payment in the amount of
     // at least 'fundsToObtain'. Returns the corresponding transaction if it was found, otherwise returns an empty

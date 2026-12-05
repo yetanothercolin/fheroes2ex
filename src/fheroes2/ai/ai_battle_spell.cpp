@@ -121,6 +121,9 @@ AI::SpellSelection AI::BattlePlanner::selectBestSpell( Battle::Arena & arena, co
         if ( spell.isDamage() ) {
             checkSelectBestSpell( spell, spellDamageValue( spell, arena, currentUnit, friendly, enemies, retreating ) );
         }
+        else if ( spell == Spell::DISJUNCTION ) {
+            checkSelectBestSpell( spell, spellDisjunctionValue( trueEnemies ) );
+        }
         else if ( spell.isEffectDispel() ) {
             checkSelectBestSpell( spell, spellDispelValue( spell, friendly, enemies ) );
         }
@@ -155,6 +158,43 @@ AI::SpellSelection AI::BattlePlanner::selectBestSpell( Battle::Arena & arena, co
     return bestSpell;
 }
 
+AI::SpellcastOutcome AI::BattlePlanner::spellDisjunctionValue( const Battle::Units & enemies ) const
+{
+    SpellcastOutcome outcome;
+    const Spell disjunction( Spell::DISJUNCTION );
+    for ( const Battle::Unit * target : enemies ) {
+        if ( !target->AllowApplySpell( disjunction, _commander ) ) continue;
+        double dispelGain = 0;
+        for ( const Spell & effect : target->getCurrentSpellEffects() ) {
+            if ( effect == Spell::STONESKIN || effect == Spell::STEELSKIN || effect == Spell::SHIELD ) {
+                dispelGain += spellEffectValue( effect, *target, enemies, enemies.size() == 1, true );
+            }
+        }
+        double bestGain = 0;
+        for ( const Spell & followup : _commander->getAllSpells() ) {
+            if ( !followup.isCombat() || followup == disjunction || !_commander->CanCastSpell( followup )
+                 || disjunction.spellPoints( _commander ) + followup.spellPoints( _commander ) > _commander->GetSpellPoints() ) continue;
+
+            const double beforeChance = ( 100 - target->GetMagicResist( followup, _commander ) ) / 100.0;
+            const double afterChance = ( 100 - target->GetMagicResist( followup, _commander, nullptr, true ) ) / 100.0;
+            if ( followup.isDamage() && followup.isSingleTarget() ) {
+                const double hp = target->Modes( Battle::CAP_MIRRORIMAGE ) ? 1 : target->GetHitPoints();
+                const double before = std::min( hp, static_cast<double>( target->CalculateSpellDamage( followup, _commander->GetPower(), _commander, 0, false ) ) ) * beforeChance;
+                const double after = std::min( hp, static_cast<double>( target->CalculateSpellDamage( followup, _commander->GetPower(), _commander, 0, false, true ) ) ) * afterChance;
+                bestGain = std::max( bestGain, ( after - before ) / hp * target->GetStrength() );
+            }
+            else if ( followup.isSingleTarget() && followup.isApplyToEnemies() && afterChance > beforeChance
+                      && !isSpellcastUselessForUnit( *target, enemies, followup ) ) {
+                bestGain = std::max( bestGain, ( afterChance - beforeChance ) * spellEffectValue( followup, *target, enemies, enemies.size() == 1, true ) );
+            }
+        }
+        // Disjunction consumes a turn before the newly enabled spell can help.
+        // Avoid stripping allies' defenses speculatively.
+        outcome.updateOutcome( dispelGain + bestGain * 0.5, target->GetHeadIndex() );
+    }
+    return outcome;
+}
+
 AI::SpellcastOutcome AI::BattlePlanner::spellDamageValue( const Spell & spell, Battle::Arena & arena, const Battle::Unit & currentUnit, const Battle::Units & friendly,
                                                           const Battle::Units & enemies, bool retreating ) const
 {
@@ -165,7 +205,26 @@ AI::SpellcastOutcome AI::BattlePlanner::spellDamageValue( const Spell & spell, B
     const uint32_t spellDamage = fheroes2::getSpellDamage( spell, _commander->GetPower(), _commander );
 
     const auto damageHeuristic = [this, spellDamage, &spell, retreating, &enemies]( const Battle::Unit * unit, const double armyStrength, const double armySpeed ) {
-        const uint32_t damage = spellDamage * ( 100 - unit->GetMagicResist( spell, _commander ) ) / 100;
+        const uint32_t resistance = unit->GetMagicResist( spell, _commander );
+        if ( spell == Spell::BANISH ) {
+            if ( resistance == 100 ) {
+                return 0.0;
+            }
+            const double success = ( 100 - resistance ) / 100.0;
+            if ( unit->Modes( Battle::CAP_SUMMONELEM | Battle::CAP_MIRRORIMAGE ) ) {
+                return unit->GetStrength() * success;
+            }
+            if ( retreating ) {
+                return 0.0;
+            }
+            const uint32_t damage = unit->CalculateSpellDamage( spell, _commander->GetPower(), _commander, 0, false );
+            const double duration = Spell::banishmentDuration;
+            const double suspension = unit->isImmovable() ? 0.0 : std::min( 0.7, duration / 6 );
+            // The battle may end before the target returns and takes losses.
+            const double expectedLosses = static_cast<double>( unit->HowManyWillBeKilled( damage ) ) / unit->GetCount() / ( 1.0 + duration / 4.0 );
+            return unit->GetStrength() * ( suspension + ( 1.0 - suspension ) * expectedLosses ) * success;
+        }
+        const uint32_t damage = spellDamage * ( 100 - resistance ) / 100;
 
         // If the unit is immune to this spell, then no one will be killed, no strength will be lost and the unit will not be woken up if it is disabled
         if ( damage == 0 ) {
@@ -209,7 +268,13 @@ AI::SpellcastOutcome AI::BattlePlanner::spellDamageValue( const Spell & spell, B
             unitPercentageLost += unitPercentageLost - 1.0;
         }
 
-        return unitPercentageLost * unit->GetStrength();
+        double value = unitPercentageLost * unit->GetStrength();
+        if ( spell == Spell::DOOM && !unit->isDoomed() ) {
+            // Discount future damage since the enemy may die or dispel Doom before all three ticks.
+            const uint32_t tick = std::max( 1U, unit->Monster::GetHitPoints() / 4 );
+            value += unit->GetStrength() * std::min( 2.0 * tick, static_cast<double>( hitPoints - damage ) ) / hitPoints;
+        }
+        return value;
     };
 
     SpellcastOutcome bestOutcome;
@@ -450,6 +515,7 @@ double AI::BattlePlanner::spellEffectValue( const Spell & spell, const Battle::U
         ratio = 0.85;
         break;
     }
+    case Spell::PETRIFY:
     case Spell::PARALYZE: {
         if ( targetIsLast ) {
             // TODO: add proper evaluation of the spell as a paralyzed creature has no retaliation damage.
@@ -469,7 +535,7 @@ double AI::BattlePlanner::spellEffectValue( const Spell & spell, const Battle::U
                 return 0;
             }
 
-            const int32_t spellDuration = spellDurationMultiplier( target );
+            const int32_t spellDuration = spellID == Spell::PETRIFY ? 1 : spellDurationMultiplier( target );
             if ( spellDuration < 1 ) {
                 // This spell might not be useful at all.
                 return 0;
@@ -495,6 +561,7 @@ double AI::BattlePlanner::spellEffectValue( const Spell & spell, const Battle::U
         ratio = getSpellHasteRatio( target );
         break;
     case Spell::BLOODLUST:
+    case Spell::MASSBLOODLUST:
         ratio = bloodLustRatio;
         break;
     case Spell::BLESS:
@@ -507,11 +574,51 @@ double AI::BattlePlanner::spellEffectValue( const Spell & spell, const Battle::U
         break;
     }
     case Spell::STONESKIN:
+    case Spell::MASSSTONESKIN:
         ratio = 0.1;
         break;
     case Spell::STEELSKIN:
         ratio = 0.2;
         break;
+    case Spell::DOOM: {
+        const uint32_t tick = std::max( 1U, target.Monster::GetHitPoints() / 4 );
+        const double damage = std::min<double>( target.GetHitPoints(), tick * target.getDoomedRounds() );
+        return target.GetStrength() * damage / target.GetHitPoints();
+    }
+    case Spell::REGENERATION:
+        // One creature can recover each round, so healing is relatively more useful in smaller stacks.
+        ratio = std::min( 0.5, ( target.getHealableHitPoints() + target.Monster::GetHitPoints() * 0.3 ) / target.GetHitPoints() );
+        break;
+    case Spell::RESISTFIRE:
+    case Spell::RESISTWATER:
+    case Spell::RESISTAIR:
+    case Spell::RESISTEARTH:
+    case Spell::MASSRESISTFIRE:
+    case Spell::MASSRESISTWATER:
+    case Spell::MASSRESISTAIR:
+    case Spell::MASSRESISTEARTH: {
+        const HeroBase * enemyHero = Battle::GetArena()->getEnemyForce( _myColor ).GetCommander();
+        if ( !enemyHero ) {
+            return 0;
+        }
+        double bestBefore = 0;
+        double bestAfter = 0;
+        for ( const Spell & attack : enemyHero->getAllSpells() ) {
+            if ( !attack.isDamage() || !enemyHero->HaveSpellPoints( attack ) || !target.AllowApplySpell( attack, enemyHero ) ) {
+                continue;
+            }
+            double damage = target.CalculateSpellDamage( attack, enemyHero->GetPower(), enemyHero, 0, false );
+            const uint32_t resistance = Battle::Unit::getResistanceMode( attack.resistanceSpell() );
+            const bool matching = resistance == Battle::Unit::getResistanceMode( spell );
+            if ( matching && target.Modes( Battle::Unit::getResistanceMode( spell ) ) ) {
+                damage *= 4; // Evaluate the benefit of an existing protection when deciding whether to dispel it.
+            }
+            bestBefore = std::max( bestBefore, damage );
+            bestAfter = std::max( bestAfter, matching ? damage * 0.25 : damage );
+        }
+        ratio = std::min( 0.75, ( bestBefore - bestAfter ) / std::max( 1U, target.GetHitPoints() ) );
+        break;
+    }
     // Following spell usefulness is conditional. Ratio will be determined below.
     case Spell::ANTIMAGIC:
     case Spell::MIRRORIMAGE:
@@ -577,7 +684,7 @@ double AI::BattlePlanner::spellEffectValue( const Spell & spell, const Battle::U
         }
     }
 
-    return target.GetStrength() * ratio * spellDurationMultiplier( target );
+    return target.GetStrength() * ratio * ( spellID == Spell::PETRIFY ? 1 : spellDurationMultiplier( target ) );
 }
 
 AI::SpellcastOutcome AI::BattlePlanner::spellEffectValue( const Spell & spell, const Battle::Units & targets, const Battle::Units & enemies ) const
@@ -603,13 +710,20 @@ AI::SpellcastOutcome AI::BattlePlanner::spellDispelValue( const Spell & spell, c
     SpellcastOutcome bestOutcome;
 
     for ( const Battle::Unit * unit : friendly ) {
-        if ( !unit->Modes( Battle::IS_MAGIC ) ) {
+        if ( !unit->AllowApplySpell( spell, _commander ) ) {
             continue;
         }
 
         double unitValue = 0;
+        if ( spell.isRestore() ) {
+            const uint32_t healing = std::min( unit->getHealableHitPoints(), fheroes2::getHPRestorePoints( spell, _commander->GetPower(), _commander ) );
+            unitValue += healing * unit->GetMonsterStrength() / unit->Monster::GetHitPoints();
+        }
         const std::vector<Spell> & spellList = unit->getCurrentSpellEffects();
         for ( const Spell & spellOnFriend : spellList ) {
+            if ( spellOnFriend == Spell::DOOM && !isDispel ) {
+                continue;
+            }
             const double effectValue = spellEffectValue( spellOnFriend, *unit, enemies, false, true );
             if ( spellOnFriend.isApplyToEnemies() ) {
                 unitValue += effectValue;
@@ -626,7 +740,7 @@ AI::SpellcastOutcome AI::BattlePlanner::spellDispelValue( const Spell & spell, c
         const bool enemyLastUnit = enemies.size() == 1;
 
         for ( const Battle::Unit * unit : enemies ) {
-            if ( !unit->Modes( Battle::IS_MAGIC ) )
+            if ( !unit->hasDispellableMagic() )
                 continue;
 
             double unitValue = 0;
@@ -708,6 +822,9 @@ AI::SpellcastOutcome AI::BattlePlanner::spellSummonValue( const Spell & spell, c
     SpellcastOutcome bestOutcome;
 
     bestOutcome.value = summon.GetStrengthWithBonus( _commander->GetAttack(), _commander->GetDefense() );
+    if ( spell.isPhantomSummon() ) {
+        bestOutcome.value *= arena.getPhantomSummonCount( spell, heroColor );
+    }
 
     // Spell is less effective if we already winning this battle
     if ( _myArmyStrength > _enemyArmyStrength * 2 ) {
@@ -781,11 +898,15 @@ bool AI::BattlePlanner::isSpellcastUselessForUnit( const Battle::Unit & unit, co
     }
 
     switch ( spellID ) {
+    case Spell::REGENERATION:
+        return unit.GetAffectedDuration( Battle::SP_REGENERATION ) >= static_cast<uint32_t>( _commander->GetPower() );
+
     case Spell::BLESS:
     case Spell::MASSBLESS:
         return unit.Modes( Battle::SP_BLESS );
 
     case Spell::BLOODLUST:
+    case Spell::MASSBLOODLUST:
         return unit.Modes( Battle::SP_BLOODLUST );
 
     case Spell::CURSE:
@@ -822,6 +943,7 @@ bool AI::BattlePlanner::isSpellcastUselessForUnit( const Battle::Unit & unit, co
         return unit.Modes( Battle::SP_SLOW ) || ( unit.GetSpeed() == Speed::CRAWLING );
 
     case Spell::STONESKIN:
+    case Spell::MASSSTONESKIN:
     case Spell::STEELSKIN:
         // TODO: this is not always true. Steel Skin gives higher defense so applying it makes sense.
         return unit.Modes( Battle::SP_STONESKIN | Battle::SP_STEELSKIN );
@@ -838,6 +960,15 @@ bool AI::BattlePlanner::isSpellcastUselessForUnit( const Battle::Unit & unit, co
 
     case Spell::ANTIMAGIC:
         return unit.Modes( Battle::SP_ANTIMAGIC );
+    case Spell::RESISTFIRE:
+    case Spell::RESISTWATER:
+    case Spell::RESISTAIR:
+    case Spell::RESISTEARTH:
+    case Spell::MASSRESISTFIRE:
+    case Spell::MASSRESISTWATER:
+    case Spell::MASSRESISTAIR:
+    case Spell::MASSRESISTEARTH:
+        return unit.Modes( Battle::Unit::getResistanceMode( spell ) );
 
     case Spell::BERSERKER:
         return unit.Modes( Battle::SP_BERSERKER );
@@ -917,12 +1048,12 @@ AI::SpellcastOutcome AI::BattlePlanner::spellTeleportValue( Battle::Arena & aren
     }
 
     // Temporary grant teleport ability so the unit can reach any cell.
-    tempUnit->SetModes( Battle::TELEPORT_ABILITY );
+    tempUnit->setSimulatingTeleport( true );
 
     BattleTargetPair bestTarget;
     const double bestDamage = getMeleeBestOutcome( arena, currentUnit, enemies, bestTarget );
 
-    tempUnit->ResetModes( Battle::TELEPORT_ABILITY );
+    tempUnit->setSimulatingTeleport( false );
 
     if ( bestDamage < 0.1 ) {
         // None of enemies are reachable.

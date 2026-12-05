@@ -19,6 +19,9 @@
  ***************************************************************************/
 
 #include "game_assets.h"
+#include "artifact.h"
+#include "monster.h"
+#include "skill.h"
 
 #include <algorithm>
 #include <array>
@@ -36,12 +39,14 @@
 
 #include "agg.h"
 #include "agg_file.h"
+#include "artifact_art.h"
 #include "battle_cell.h"
 #include "exception.h"
 #include "game_language.h"
 #include "h2d.h"
 #include "icn.h"
 #include "image.h"
+#include "image_palette.h"
 #include "image_tool.h"
 #include "math_base.h"
 #include "pal.h"
@@ -49,6 +54,7 @@
 #include "screen.h"
 #include "serialize.h"
 #include "settings.h"
+#include "spell.h"
 #include "til.h"
 #include "tools.h"
 #include "translations.h"
@@ -65,6 +71,36 @@ namespace
     std::vector<std::vector<fheroes2::Sprite>> _icnVsSprite( ICN::LASTICN );
     std::array<std::vector<std::vector<fheroes2::Image>>, TIL::LASTTIL> _tilVsImage;
     const fheroes2::Sprite errorImage;
+
+    const std::vector<uint8_t> & disjunctionPalette()
+    {
+        static const std::vector<uint8_t> colors = []() {
+            const auto palette = fheroes2::getNormalizedRGBGamePalette();
+            std::vector<uint8_t> result( 256 );
+            for ( size_t i = 0; i < result.size(); ++i ) {
+                const int light = ( palette[i].r * 30 + palette[i].g * 59 + palette[i].b * 11 ) / 100;
+                result[i] = fheroes2::GetColorId( std::min( 255, light + 45 ), light / 4, light / 5 );
+            }
+            result[0] = 0;
+            return result;
+        }();
+        return colors;
+    }
+
+    const std::vector<uint8_t> & frostWyrmPalette()
+    {
+        static const std::vector<uint8_t> colors = []() {
+            const auto palette = fheroes2::getNormalizedRGBGamePalette();
+            std::vector<uint8_t> result( 256 );
+            for ( size_t i = 0; i < result.size(); ++i ) {
+                const int light = ( palette[i].r * 30 + palette[i].g * 59 + palette[i].b * 11 ) / 100;
+                result[i] = fheroes2::GetColorId( light / 7, light / 3, light * 2 / 3 + 12 );
+            }
+            result[0] = 0;
+            return result;
+        }();
+        return colors;
+    }
 
     constexpr uint32_t headerSize = 6;
 
@@ -166,6 +202,7 @@ namespace
                                                 ICN::BUTTON_VERTICAL_DISMISS,
                                                 ICN::BUTTON_VERTICAL_EXIT,
                                                 ICN::BUTTON_VERTICAL_PATROL,
+                                                ICN::BUTTON_VERTICAL_REROLL,
                                                 ICN::BUTTON_HSCORES_VERTICAL_CAMPAIGN_GOOD,
                                                 ICN::BUTTON_HSCORES_VERTICAL_CAMPAIGN_EVIL,
                                                 ICN::BUTTON_HSCORES_VERTICAL_EXIT_GOOD,
@@ -1913,7 +1950,8 @@ namespace
 
             break;
         }
-        case ICN::BUTTON_VERTICAL_PATROL: {
+        case ICN::BUTTON_VERTICAL_PATROL:
+        case ICN::BUTTON_VERTICAL_REROLL: {
             _icnVsSprite[id].resize( 2 );
 
             // We need to temporarily remove the letter specific X offsets in the font because if not the letters will
@@ -1921,7 +1959,9 @@ namespace
             const ButtonFontOffsetRestorer fontReleased( _icnVsSprite[ICN::BUTTON_GOOD_FONT_RELEASED], -1 );
             const ButtonFontOffsetRestorer fontPressed( _icnVsSprite[ICN::BUTTON_GOOD_FONT_PRESSED], -1 );
 
-            const char * text = fheroes2::getSupportedText( gettext_noop( "P\nA\nT\nR\nO\nL" ), fheroes2::FontType::buttonReleasedWhite() );
+            const char * text = fheroes2::getSupportedText( id == ICN::BUTTON_VERTICAL_REROLL ? gettext_noop( "R\nE\nR\nO\nL\nL" )
+                                                                                         : gettext_noop( "P\nA\nT\nR\nO\nL" ),
+                                                          fheroes2::FontType::buttonReleasedWhite() );
             getTextAdaptedSprite( _icnVsSprite[id][0], _icnVsSprite[id][1], text, ICN::EMPTY_VERTICAL_GOOD_BUTTON, ICN::REDBAK_SMALL_VERTICAL );
 
             break;
@@ -2462,6 +2502,33 @@ namespace
         assert( id < ICN::LAST_VALID_FILE_ICN || _icnVsSprite[id].empty() );
 
         switch ( id ) {
+        case ICN::SECSKILL:
+        case ICN::MINISS: {
+            const bool compact = id == ICN::MINISS;
+            auto & images = _icnVsSprite[id];
+            auto background = images.front();
+            const auto & skillBar = Assets::getImage( ICN::HSICONS, 0 );
+            if ( compact ) {
+                fheroes2::Copy( skillBar, 26, 21, background, 0, 0, background.width(), background.height() );
+            }
+            else {
+                // Keep the native bevel and replace the empty slot's pawn with the plain skill-bar texture.
+                fheroes2::Resize( skillBar, 26, 21, 32, 32, background, 5, 4, background.width() - 10, background.height() - 8 );
+            }
+            images.resize( compact ? Skill::numOfSecondarySkills : Skill::numOfSecondarySkills + 2 );
+            for ( const int skill : { Skill::Secondary::ARMORER, Skill::Secondary::OFFENSE, Skill::Secondary::DIVINATION, Skill::Secondary::HEALING } ) {
+                fheroes2::Sprite art;
+                if ( !fheroes2ex::loadSkillIcon( skill, compact, art ) ) throw std::logic_error( "Missing combat skill artwork" );
+                const Skill::Secondary entry( skill, Skill::Level::BASIC );
+                auto & image = images[compact ? entry.GetIndexSprite2() : entry.GetIndexSprite1()];
+                image = background;
+                const fheroes2::Point position{ ( image.width() - art.width() ) / 2, ( image.height() - art.height() ) / 2 };
+                const fheroes2::Point shadowOffset = compact ? fheroes2::Point{ 1, 1 } : fheroes2::Point{ 3, 5 };
+                fheroes2::addGradientShadow( art, image, position, shadowOffset );
+                fheroes2::Blit( art, image, position.x, position.y );
+            }
+            break;
+        }
         case ICN::ROUTERED:
             CopyICNWithPalette( id, ICN::ROUTE, PAL::PaletteType::RED );
             break;
@@ -2579,39 +2646,64 @@ namespace
         case ICN::SILVER_GRADIENT_LARGE_FONT:
             generateGradientFont( id, ICN::WHITE_LARGE_FONT, 10, 26, 29, 0 );
             break;
-        case ICN::SPELLS:
+        case ICN::DISJUNCTION_IMPACT: {
+            const auto palette = fheroes2::getNormalizedRGBGamePalette();
+            std::vector<uint8_t> white( 256 );
+            for ( size_t i = 0; i < white.size(); ++i ) {
+                const int light = ( palette[i].r * 30 + palette[i].g * 59 + palette[i].b * 11 ) / 100;
+                white[i] = fheroes2::GetColorId( light, light, light );
+            }
+            const uint32_t count = Assets::getImageCount( ICN::ICECLOUD );
+            _icnVsSprite[id].resize( count );
+            for ( uint32_t i = 0; i < count; ++i ) {
+                _icnVsSprite[id][i] = Assets::getImage( ICN::ICECLOUD, i );
+                ApplyPalette( _icnVsSprite[id][i], white );
+            }
+            break;
+        }
+        case ICN::IMPLOSION_EFFECT: {
+            const uint32_t count = Assets::getImageCount( ICN::COLDRING );
+            _icnVsSprite[id].resize( count );
+            for ( uint32_t i = 0; i < count; ++i ) {
+                _icnVsSprite[id][i] = Assets::getImage( ICN::COLDRING, count - i - 1 );
+                ApplyPalette( _icnVsSprite[id][i], PAL::GetPalette( PAL::PaletteType::BROWN ) );
+            }
+            break;
+        }
+        case ICN::RESIST_FIRE_EFFECT:
+        case ICN::RESIST_WATER_EFFECT:
+        case ICN::RESIST_AIR_EFFECT:
+        case ICN::RESIST_EARTH_EFFECT: {
+            const std::array<fheroes2::RGB, 4> colors{ fheroes2::RGB{ 255, 95, 35 }, fheroes2::RGB{ 65, 140, 255 },
+                                                       fheroes2::RGB{ 185, 235, 255 }, fheroes2::RGB{ 180, 125, 65 } };
+            const auto tint = colors[id - ICN::RESIST_FIRE_EFFECT];
+            const auto palette = fheroes2::getNormalizedRGBGamePalette();
+            std::vector<uint8_t> mapping( 256 );
+            for ( size_t i = 0; i < mapping.size(); ++i ) {
+                const uint32_t light = ( palette[i].r + palette[i].g + palette[i].b ) / 3;
+                mapping[i] = fheroes2::GetColorId( static_cast<uint8_t>( light * tint.r / 255 ), static_cast<uint8_t>( light * tint.g / 255 ),
+                                                 static_cast<uint8_t>( light * tint.b / 255 ) );
+            }
+            const uint32_t count = Assets::getImageCount( ICN::MAGIC06 );
+            _icnVsSprite[id].resize( count );
+            for ( uint32_t i = 0; i < count; ++i ) {
+                _icnVsSprite[id][i] = Assets::getImage( ICN::MAGIC06, i );
+                ApplyPalette( _icnVsSprite[id][i], mapping );
+            }
+            break;
+        }
+        case ICN::SPELLS: {
             if ( _icnVsSprite[id].size() != 60 ) {
                 break;
             }
 
-            _icnVsSprite[id].resize( 74 );
+            _icnVsSprite[id].resize( 88 );
+            _icnVsSprite[id][82] = _icnVsSprite[id][17];
+            ApplyPalette( _icnVsSprite[id][82], disjunctionPalette() );
 
-            for ( uint32_t i = 60; i < 66; ++i ) {
-                // Mass Cure spell. ( when i == 60 ).
-                size_t originalIndex = 6;
-                if ( i == 61 ) {
-                    // Mass Haste spell.
-                    originalIndex = 14;
-                }
-                else if ( i == 62 ) {
-                    // Mass Slow spell.
-                    originalIndex = 1;
-                }
-                else if ( i == 63 ) {
-                    // Mass Bless spell.
-                    originalIndex = 7;
-                }
-                else if ( i == 64 ) {
-                    // Mass Curse spell.
-                    originalIndex = 3;
-                }
-                else if ( i == 65 ) {
-                    // Mass Shield spell.
-                    originalIndex = 15;
-                }
-
-                const fheroes2::Sprite & originalImage = _icnVsSprite[id][originalIndex];
-                fheroes2::Sprite & image = _icnVsSprite[id][i];
+            const auto generateMassSpellIcon = [id]( const Spell single, const Spell mass ) {
+                const fheroes2::Sprite & originalImage = _icnVsSprite[id][single.IndexSprite()];
+                fheroes2::Sprite & image = _icnVsSprite[id][mass.IndexSprite()];
 
                 image.resize( originalImage.width() + 8, originalImage.height() + 8 );
                 image.setPosition( originalImage.x() + 4, originalImage.y() + 4 );
@@ -2622,10 +2714,16 @@ namespace
                 Blit( originalImage, image, 8, 8 );
 
                 addTransparency( image, 1 );
-            }
+            };
 
-            // The Petrification spell does not have its own icon in the original game.
-            fheroes2::h2d::readImage( "petrification_spell_icon.image", _icnVsSprite[id][66] );
+            generateMassSpellIcon( Spell::CURE, Spell::MASSCURE );
+            generateMassSpellIcon( Spell::HASTE, Spell::MASSHASTE );
+            generateMassSpellIcon( Spell::SLOW, Spell::MASSSLOW );
+            generateMassSpellIcon( Spell::BLESS, Spell::MASSBLESS );
+            generateMassSpellIcon( Spell::CURSE, Spell::MASSCURSE );
+            generateMassSpellIcon( Spell::SHIELD, Spell::MASSSHIELD );
+            generateMassSpellIcon( Spell::STONESKIN, Spell::MASSSTONESKIN );
+            generateMassSpellIcon( Spell::BLOODLUST, Spell::MASSBLOODLUST );
 
             // Generate random spell image for Editor.
             {
@@ -2655,7 +2753,14 @@ namespace
                 fheroes2::Blit( contour, _icnVsSprite[id][73] );
             }
 
+            for ( const int spell : { Spell::PETRIFY, Spell::SUMMONGENIES, Spell::RESISTFIRE, Spell::RESISTWATER, Spell::RESISTAIR, Spell::RESISTEARTH,
+                                     Spell::IMPLOSION, Spell::DISJUNCTION, Spell::REGENERATION, Spell::DOOM, Spell::PHANTOMARCHER, Spell::BANISH } ) {
+                fheroes2ex::loadSpellIcon( spell, _icnVsSprite[id][Spell( spell ).IndexSprite()] );
+            }
+            generateMassSpellIcon( Spell::PHANTOMARCHER, Spell::PHANTOMARCHERS );
+
             break;
+        }
         case ICN::CSLMARKER:
             _icnVsSprite[id].resize( 3 );
             for ( uint32_t i = 0; i < 3; ++i ) {
@@ -2932,6 +3037,24 @@ namespace
 
             break;
         }
+        case ICN::PHANTOM_ARCHER:
+        case ICN::PHANTOM_ARCHER_PORTRAIT: {
+            const int source = id == ICN::PHANTOM_ARCHER ? ICN::ARCHER2 : ICN::MONH0000 + Monster::RANGER - 1;
+            loadICN( source );
+            _icnVsSprite[id] = _icnVsSprite[source];
+            for ( auto & image : _icnVsSprite[id] ) {
+                ApplyPalette( image, PAL::GetPalette( PAL::PaletteType::MIRROR_IMAGE ) );
+            }
+            break;
+        }
+        case ICN::FROST_WYRM:
+        case ICN::FROST_WYRM_PORTRAIT: {
+            const int source = id == ICN::FROST_WYRM ? ICN::DRAGBONE : ICN::MONH0000 + Monster::BONE_DRAGON - 1;
+            loadICN( source );
+            _icnVsSprite[id] = _icnVsSprite[source];
+            for ( auto & image : _icnVsSprite[id] ) ApplyPalette( image, frostWyrmPalette() );
+            break;
+        }
         case ICN::MONS32:
             if ( _icnVsSprite[id].size() > 4 ) { // Veteran Pikeman
                 fheroes2::Sprite & modified = _icnVsSprite[id][4];
@@ -2998,6 +3121,13 @@ namespace
                 modified.image()[19 * 9 + 9] = modified.image()[19 * 5 + 11];
                 modified.transform()[19 * 9 + 9] = modified.transform()[19 * 5 + 11];
             }
+
+            _icnVsSprite[id].resize( Monster::PHANTOM_ARCHER );
+            _icnVsSprite[id][Monster::PHANTOM_ARCHER - 1] = _icnVsSprite[id][Monster::RANGER - 1];
+            ApplyPalette( _icnVsSprite[id][Monster::PHANTOM_ARCHER - 1], PAL::GetPalette( PAL::PaletteType::MIRROR_IMAGE ) );
+            _icnVsSprite[id][Monster::SOLMYR - 1] = _icnVsSprite[id][Monster::GENIE - 1];
+            _icnVsSprite[id][Monster::FROST_WYRM - 1] = _icnVsSprite[id][Monster::BONE_DRAGON - 1];
+            ApplyPalette( _icnVsSprite[id][Monster::FROST_WYRM - 1], frostWyrmPalette() );
 
             break;
         case ICN::MONSTER_SWITCH_LEFT_ARROW:
@@ -4104,11 +4234,30 @@ namespace
             }
             break;
         }
+        case ICN::SPELCO: {
+            if ( _icnVsSprite[id].size() >= 39 ) {
+                _icnVsSprite[id].resize( 45 );
+                _icnVsSprite[id][41] = _icnVsSprite[id][17];
+                ApplyPalette( _icnVsSprite[id][41], disjunctionPalette() );
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::PETRIFY, _icnVsSprite[id][39] );
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::IMPLOSION, _icnVsSprite[id][40] );
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::DISJUNCTION, _icnVsSprite[id][41] );
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::REGENERATION, _icnVsSprite[id][42] );
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::DOOM, _icnVsSprite[id][43] );
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::BANISH, _icnVsSprite[id][44] );
+            }
+            break;
+        }
         case ICN::MONO_CURSOR_SPELBW: {
             loadICN( ICN::SPELCO );
 
             _icnVsSprite[id].resize( _icnVsSprite[ICN::SPELCO].size() );
             for ( size_t i = 0; i < _icnVsSprite[id].size(); ++i ) {
+                if ( i >= 39 ) {
+                    _icnVsSprite[id][i] = _icnVsSprite[ICN::SPELCO][i];
+                    ApplyPalette( _icnVsSprite[id][i], PAL::GetPalette( PAL::PaletteType::GRAY ) );
+                    continue;
+                }
                 std::string digit;
                 if ( i < 10 ) {
                     digit += '0';
@@ -4333,6 +4482,16 @@ namespace
                 // This fixes "Golden Bow" (#63) small artifact icon glowing yellow pixel
                 Copy( _icnVsSprite[id][63], 12, 17, _icnVsSprite[id][63], 16, 12, 1, 1 );
             }
+            _icnVsSprite[id].resize( std::max<size_t>( _icnVsSprite[id].size(), Artifact::ARTIFACT_COUNT ) );
+            for ( int artifact = Artifact::BLACK_COWL; artifact < Artifact::ARTIFACT_COUNT; ++artifact ) {
+                fheroes2::Sprite portrait;
+                if ( fheroes2ex::loadArtifactPortrait( artifact, portrait ) ) {
+                    auto & image = _icnVsSprite[id][artifact - 1];
+                    image.resize( 32, 32 );
+                    SubpixelResize( portrait, image );
+                    image.setPosition( 0, 0 );
+                }
+            }
             break;
         case ICN::ARTIFACT:
             if ( _icnVsSprite[id].size() > 99 ) {
@@ -4361,6 +4520,16 @@ namespace
                 const int assetIndex = 6;
                 if ( _icnVsSprite[id][assetIndex].width() == 21 ) {
                     replacePOLAssetWithSW( id, assetIndex );
+                }
+            }
+            _icnVsSprite[id].resize( std::max<size_t>( _icnVsSprite[id].size(), Artifact::ARTIFACT_COUNT ) );
+            for ( int artifact = Artifact::BLACK_COWL; artifact < Artifact::ARTIFACT_COUNT; ++artifact ) {
+                fheroes2::Sprite portrait;
+                if ( fheroes2ex::loadArtifactPortrait( artifact, portrait ) ) {
+                    auto & image = _icnVsSprite[id][artifact];
+                    image.resize( 64, 64 );
+                    SubpixelResize( portrait, image );
+                    image.setPosition( 0, 0 );
                 }
             }
             break;
@@ -4429,6 +4598,16 @@ namespace
 
                 copyTransformLayer( _icnVsSprite[id][163], _icnVsSprite[id][164] );
                 _icnVsSprite[id][165] = _icnVsSprite[id][162];
+            }
+            _icnVsSprite[id].resize( std::max<size_t>( _icnVsSprite[id].size(), Artifact( Artifact::SWORD_OF_FROST ).IndexSpriteMap() + 1 ) );
+            for ( int artifact = Artifact::BLACK_COWL; artifact < Artifact::ARTIFACT_COUNT; ++artifact ) {
+                const uint32_t index = Artifact( artifact ).IndexSpriteMap();
+                fheroes2ex::loadArtifactMapSprite( artifact, _icnVsSprite[id][index] );
+                // The individual sprite includes its ground shadow.
+                auto & shadow = _icnVsSprite[id][index - 1];
+                shadow.resize( 1, 1 );
+                shadow.reset();
+                shadow.setPosition( 0, 0 );
             }
             break;
         case ICN::TWNSDW_5:
@@ -4817,6 +4996,20 @@ namespace
                 }
             }
 
+            for ( const int miniId : { ICN::MINI_MONSTER_IMAGE, ICN::MINI_MONSTER_SHADOW } ) {
+                auto & images = _icnVsSprite[miniId];
+                images.resize( Monster::PHANTOM_ARCHER * 9 );
+                for ( int frame = 0; frame < 9; ++frame ) {
+                    auto & phantom = images[( Monster::PHANTOM_ARCHER - 1 ) * 9 + frame];
+                    phantom = images[( Monster::RANGER - 1 ) * 9 + frame];
+                    if ( miniId == ICN::MINI_MONSTER_IMAGE ) ApplyPalette( phantom, PAL::GetPalette( PAL::PaletteType::MIRROR_IMAGE ) );
+                    images[( Monster::SOLMYR - 1 ) * 9 + frame] = images[( Monster::GENIE - 1 ) * 9 + frame];
+                    auto & image = images[( Monster::FROST_WYRM - 1 ) * 9 + frame];
+                    image = images[( Monster::BONE_DRAGON - 1 ) * 9 + frame];
+                    if ( miniId == ICN::MINI_MONSTER_IMAGE ) ApplyPalette( image, frostWyrmPalette() );
+                }
+            }
+
             break;
         }
         case ICN::BUTTON_GOOD_FONT_RELEASED:
@@ -4841,9 +5034,22 @@ namespace
         }
         case ICN::SPELLINL: {
             if ( _icnVsSprite[id].size() > 11 ) {
-                // Replace petrification spell mini-icon.
-                fheroes2::h2d::readImage( "petrification_spell_icon_mini.image", _icnVsSprite[id][11] );
+                auto & mini = _icnVsSprite[id][11];
+                fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::PETRIFY, mini );
             }
+
+            _icnVsSprite[id].resize( 24 );
+            _icnVsSprite[id][20] = _icnVsSprite[id][12];
+            ApplyPalette( _icnVsSprite[id][20], disjunctionPalette() );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::DISJUNCTION, _icnVsSprite[id][20] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::FREEZE, _icnVsSprite[id][19] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::RESIST_FIRE, _icnVsSprite[id][15] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::RESIST_WATER, _icnVsSprite[id][16] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::RESIST_AIR, _icnVsSprite[id][17] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::RESIST_EARTH, _icnVsSprite[id][18] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::REGENERATION, _icnVsSprite[id][21] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::DOOM, _icnVsSprite[id][22] );
+            fheroes2ex::loadSpellIndicator( fheroes2ex::SpellIndicator::BANISH, _icnVsSprite[id][23] );
 
             break;
         }

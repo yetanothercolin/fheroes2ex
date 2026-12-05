@@ -49,7 +49,7 @@ public:
 
     void resetState();
 
-    SpellStorage SetFilter( const Filter filter, const HeroBase * hero = nullptr ) const;
+    SpellStorage SetFilter( const Filter filter, const HeroBase * hero = nullptr, const bool forEditor = false ) const;
 
 private:
     bool _isFirstPage() const

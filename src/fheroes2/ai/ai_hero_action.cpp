@@ -73,6 +73,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "route.h"
+#include "scenario_rules.h"
 #include "screen.h"
 #include "settings.h"
 #include "skill.h"
@@ -388,7 +389,7 @@ namespace
 
         // TODO: do not transfer the whole army from one hero to another. Add logic to leave a fast unit for Scout and Courier. Also 3-5 monsters are better than
         // having 1 Peasant in one stack which leads to an instant death if the hero is attacked by an opponent.
-        takerArmy.JoinStrongestFromArmy( giverArmy );
+        AI::transferHeroArmy( giver, taker );
 
         AI::OptimizeTroopsOrder( takerArmy );
         AI::OptimizeTroopsOrder( giverArmy );
@@ -1169,10 +1170,7 @@ namespace
                 }
             }
         }
-        else {
-            // A broken object?
-            assert( 0 );
-        }
+        // Scenario bans can leave a hut without an eligible skill.
 
         // It is important to mark it globally so other heroes will know about the object.
         hero.SetVisited( dst_index, Visit::GLOBAL );
@@ -1187,9 +1185,7 @@ namespace
         DEBUG_LOG( DBG_AI, DBG_INFO, hero.GetName() )
 
         const Spell & spell = getSpellFromTile( world.getTile( dst_index ) );
-        assert( spell.isValid() );
-
-        if ( hero.HaveSpellBook() && !hero.HaveSpell( spell, true ) &&
+        if ( spell.isValid() && hero.HaveSpellBook() && !hero.HaveSpell( spell, true ) &&
              // check valid level spell and wisdom skill
              !( 3 == spell.Level() && Skill::Level::NONE == hero.GetLevelSkill( Skill::Secondary::WISDOM ) ) ) {
             hero.AppendSpellToBook( spell );
@@ -1458,7 +1454,7 @@ namespace
                 if ( hero.HaveSpellBook() &&
                      // check skill level for wisdom
                      Skill::Level::EXPERT == hero.GetLevelSkill( Skill::Secondary::WISDOM ) ) {
-                    hero.AppendSpellToBook( spell );
+                    hero.learnSpellFromPyramid( spell, tile.metadata()[1] == 2 );
                 }
 
                 resetObjectMetadata( tile );
@@ -1632,7 +1628,7 @@ namespace
             return;
         }
 
-        const Maps::Tile & tile = world.getTile( tileIndex );
+        Maps::Tile & tile = world.getTile( tileIndex );
         bool recruitmentAllowed = true;
 
         if ( getColorFromTile( tile ) == PlayerColor::NONE ) {
@@ -1643,7 +1639,7 @@ namespace
                 hero.IncreaseExperience( res.getAttackerExperience() );
 
                 // Set ownership of the dwelling to a Neutral (gray) player so that any player can recruit troops without a fight.
-                setColorOnTile( tile, PlayerColor::UNUSED );
+                Maps::captureDwellingOnTile( tile );
             }
             else {
                 AIBattleLose( hero, res, true );
@@ -1653,6 +1649,7 @@ namespace
         }
 
         if ( recruitmentAllowed ) {
+            Maps::upgradeArmyAtDragonCity( tile, hero.GetArmy() );
             const Troop troop = getTroopFromTile( tile );
 
             if ( troop.isValid() ) {
@@ -2442,7 +2439,6 @@ void AI::HeroesCastDimensionDoor( Heroes & hero, const int32_t targetIndex )
     hero.Scout( targetIndex );
     hero.Move2Dest( targetIndex );
     hero.SpellCasted( dimensionDoor );
-    hero.setDimensionDoorUsage( hero.getDimensionDoorUses() + 1 );
     hero.GetPath().Reset();
 
     if ( AIIsShowAnimationForHero( hero, allianceColors ) ) {

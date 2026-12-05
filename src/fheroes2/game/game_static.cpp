@@ -24,12 +24,15 @@
 #include "game_static.h"
 
 #include <array>
+#include <algorithm>
 
 #include "heroes.h"
 #include "mp2.h"
 #include "race.h"
 #include "skill.h"
 #include "skill_static.h"
+#include "scenario_rules.h"
+#include "world.h"
 
 namespace
 {
@@ -41,7 +44,7 @@ namespace
                                                                             10,
                                                                             { 35, 45, 10, 10 },
                                                                             { 25, 25, 25, 25 },
-                                                                            { 2, 4, 3, 1, 3, 5, 3, 1, 1, 2, 0, 3, 2, 2 } },
+                                                                            { 2, 4, 3, 1, 3, 5, 3, 1, 1, 2, 0, 3, 2, 2, 6, 3, 1, 2 } },
                                                                           { "barbarian",
                                                                             { 1, 1, 1, 1 },
                                                                             { 3, 1, 1, 1 },
@@ -50,7 +53,7 @@ namespace
                                                                             10,
                                                                             { 55, 35, 5, 5 },
                                                                             { 30, 30, 20, 20 },
-                                                                            { 3, 3, 2, 1, 2, 3, 3, 2, 1, 3, 0, 4, 4, 1 } },
+                                                                            { 3, 3, 2, 1, 2, 3, 3, 2, 1, 3, 0, 4, 4, 1, 3, 6, 1, 2 } },
                                                                           { "sorceress",
                                                                             { 0, 0, 2, 2 },
                                                                             { 0, 0, 2, 3 },
@@ -59,7 +62,7 @@ namespace
                                                                             10,
                                                                             { 10, 10, 30, 50 },
                                                                             { 20, 20, 30, 30 },
-                                                                            { 3, 3, 2, 2, 2, 1, 2, 3, 3, 4, 0, 2, 1, 4 } },
+                                                                            { 3, 3, 2, 2, 2, 1, 2, 3, 3, 4, 0, 2, 1, 4, 2, 2, 2, 4 } },
                                                                           { "warlock",
                                                                             { 0, 0, 2, 2 },
                                                                             { 0, 0, 3, 2 },
@@ -68,7 +71,7 @@ namespace
                                                                             10,
                                                                             { 10, 10, 50, 30 },
                                                                             { 20, 20, 30, 30 },
-                                                                            { 1, 3, 2, 3, 2, 1, 2, 1, 3, 2, 1, 2, 4, 5 } },
+                                                                            { 1, 3, 2, 3, 2, 1, 2, 1, 3, 2, 1, 2, 4, 5, 2, 2, 3, 2 } },
                                                                           { "wizard",
                                                                             { 0, 0, 2, 2 },
                                                                             { 0, 1, 2, 2 },
@@ -77,7 +80,7 @@ namespace
                                                                             10,
                                                                             { 10, 10, 40, 40 },
                                                                             { 20, 20, 30, 30 },
-                                                                            { 1, 3, 2, 3, 2, 2, 2, 2, 4, 2, 0, 2, 2, 5 } },
+                                                                            { 1, 3, 2, 3, 2, 2, 2, 2, 4, 2, 0, 2, 2, 5, 5, 2, 3, 2 } },
                                                                           { "necromancer",
                                                                             { 0, 0, 2, 2 },
                                                                             { 1, 0, 2, 2 },
@@ -86,9 +89,9 @@ namespace
                                                                             10,
                                                                             { 15, 15, 35, 35 },
                                                                             { 25, 25, 25, 25 },
-                                                                            { 1, 3, 2, 3, 2, 0, 2, 1, 3, 2, 5, 3, 1, 4 } } } };
+                                                                            { 1, 3, 2, 3, 2, 0, 2, 1, 3, 2, 5, 3, 1, 4, 2, 2, 3, 6 } } } };
 
-    const std::array<Skill::SecondarySkillValuesPerLevel, 14> secondarySkillValuesPerLevel = { { { "pathfinding", { 25, 50, 100 } },
+    const std::array<Skill::SecondarySkillValuesPerLevel, Skill::numOfSecondarySkills> secondarySkillValuesPerLevel = { { { "pathfinding", { 25, 50, 100 } },
                                                                                                  { "archery", { 10, 25, 50 } },
                                                                                                  { "logistics", { 10, 20, 30 } },
                                                                                                  { "scouting", { 1, 2, 3 } },
@@ -101,7 +104,11 @@ namespace
                                                                                                  { "ballistics", { 0, 0, 0 } },
                                                                                                  { "eagleeye", { 20, 30, 40 } },
                                                                                                  { "necromancy", { 10, 20, 30 } },
-                                                                                                 { "estates", { 100, 250, 500 } } } };
+                                                                                                 { "estates", { 100, 250, 500 } },
+                                                                                                 { "armorer", { 5, 10, 15 } },
+                                                                                                 { "offense", { 10, 20, 30 } },
+                                                                                                 { "divination", { 1, 2, 3 } },
+                                                                                                 { "healing", { 10, 20, 25 } } } };
 }
 
 uint32_t GameStatic::GetLostOnWhirlpoolPercent()
@@ -255,6 +262,14 @@ const Skill::SecondarySkillValuesPerLevel * GameStatic::GetSecondarySkillValuesP
         return &secondarySkillValuesPerLevel[12];
     case Skill::Secondary::ESTATES:
         return &secondarySkillValuesPerLevel[13];
+    case Skill::Secondary::ARMORER:
+        return &secondarySkillValuesPerLevel[14];
+    case Skill::Secondary::OFFENSE:
+        return &secondarySkillValuesPerLevel[15];
+    case Skill::Secondary::DIVINATION:
+        return &secondarySkillValuesPerLevel[16];
+    case Skill::Secondary::HEALING:
+        return &secondarySkillValuesPerLevel[17];
     default:
         break;
     }
@@ -262,12 +277,23 @@ const Skill::SecondarySkillValuesPerLevel * GameStatic::GetSecondarySkillValuesP
     return nullptr;
 }
 
-std::vector<int32_t> GameStatic::getSecondarySkillsForWitchsHut()
+std::vector<int32_t> GameStatic::getSecondarySkillsForWitchsHut( const bool includeDisabled )
 {
     // Every skill except Leadership and Necromancy.
-    return { Skill::Secondary::PATHFINDING, Skill::Secondary::ARCHERY,    Skill::Secondary::LOGISTICS, Skill::Secondary::SCOUTING,
+    std::vector<int32_t> skills{ Skill::Secondary::PATHFINDING, Skill::Secondary::ARCHERY,    Skill::Secondary::LOGISTICS, Skill::Secondary::SCOUTING,
              Skill::Secondary::DIPLOMACY,   Skill::Secondary::NAVIGATION, Skill::Secondary::WISDOM,    Skill::Secondary::MYSTICISM,
-             Skill::Secondary::LUCK,        Skill::Secondary::BALLISTICS, Skill::Secondary::EAGLE_EYE, Skill::Secondary::ESTATES };
+             Skill::Secondary::LUCK,        Skill::Secondary::BALLISTICS, Skill::Secondary::EAGLE_EYE, Skill::Secondary::ESTATES,
+             Skill::Secondary::ARMORER, Skill::Secondary::OFFENSE, Skill::Secondary::DIVINATION, Skill::Secondary::HEALING };
+    if ( !includeDisabled ) {
+        skills.erase( std::remove_if( skills.begin(), skills.end(), []( const int skill ) { return !isSecondarySkillAvailableForRandom( skill ); } ), skills.end() );
+    }
+    return skills;
+}
+
+bool GameStatic::isSecondarySkillAvailableForRandom( const int skill )
+{
+    return ( skill != Skill::Secondary::NAVIGATION || world.usesNavigation() ) && ( skill != Skill::Secondary::PATHFINDING || world.usesPathfinding() )
+           && !fheroes2ex::ScenarioRules::get().isSkillBanned( skill );
 }
 
 int GameStatic::GetBattleMoatReduceDefense()

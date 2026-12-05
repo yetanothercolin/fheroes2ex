@@ -58,6 +58,10 @@ namespace Skill
         uint8_t pathfinding;
         uint8_t scouting;
         uint8_t wisdom;
+        uint8_t armorer{ 0 };
+        uint8_t offense{ 0 };
+        uint8_t divination{ 0 };
+        uint8_t healing{ 0 };
     };
 
     struct FactionProperties

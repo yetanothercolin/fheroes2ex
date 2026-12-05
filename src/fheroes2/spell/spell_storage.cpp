@@ -81,7 +81,16 @@ std::string SpellStorage::String() const
 void SpellStorage::Append( const BagArtifacts & bag )
 {
     for ( const Artifact & artifact : bag ) {
-        Append( Spell( artifact.getSpellId() ) );
+        for ( const int spellId : artifact.getSpellIds() ) {
+            const Spell spell( spellId );
+            // Owned scrolls and fixed artifact grants bypass random source lists.
+            if ( spell.isSpellGroup() ) {
+                for ( const Spell & variant : spell.variants() ) Append( variant );
+            }
+            else {
+                Append( spell );
+            }
+        }
     }
 }
 

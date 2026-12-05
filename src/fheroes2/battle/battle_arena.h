@@ -94,7 +94,8 @@ namespace Battle
     class Arena
     {
     public:
-        Arena( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const bool isShowInterface, Rand::PCG32 & randomGenerator );
+        Arena( Army & attackingArmy, Army & defendingArmy, const int32_t tileIndex, const bool isShowInterface, Rand::PCG32 & randomGenerator,
+               bool announceOpeningLearning = true );
         Arena( const Arena & ) = delete;
         Arena( Arena && ) = delete;
 
@@ -104,6 +105,7 @@ namespace Battle
         Arena & operator=( Arena && ) = delete;
 
         void Turns();
+        void undoOpeningSpellLearning();
         bool BattleValid() const;
 
         bool AutoCombatInProgress() const;
@@ -126,6 +128,7 @@ namespace Battle
         const HeroBase * getCommander( const PlayerColor color ) const;
         const HeroBase * getEnemyCommander( const PlayerColor color ) const;
         const HeroBase * GetCurrentCommander() const;
+        uint32_t getSpellCostReduction( const HeroBase & commander ) const;
 
         Force & getAttackingForce() const
         {
@@ -141,6 +144,12 @@ namespace Battle
         Force & getEnemyForce( const PlayerColor color ) const;
         Force & GetCurrentForce() const;
 
+        // Apply innate opening effects once, after the first round's duration tick and before initiative is determined.
+        void applyOpeningUnitBuffs();
+        bool canShootAtCell( const Unit & shooter, int32_t index ) const;
+        bool canSolmyrCastAt( const Unit & caster, int32_t index );
+        TargetsInfo getSolmyrSpellTargets( const Unit & caster, int32_t index, bool randomResistance = false );
+
         PlayerColor getAttackingArmyColor() const;
         PlayerColor getDefendingArmyColor() const;
         PlayerColor GetCurrentColor() const;
@@ -155,10 +164,11 @@ namespace Battle
         const Unit * GetTroopUID( uint32_t ) const;
 
         const SpellStorage & GetUsedSpells() const;
+        bool hasUsedDangerousMagic( const PlayerColor color ) const { return ( _dangerousMagicColors & color ) != 0; }
 
         bool DialogBattleSummary( const Result & res, const std::vector<Artifact> & artifacts, const bool allowToRestart ) const;
         int DialogBattleHero( HeroBase & hero, const bool buttons, Status & status ) const;
-        static void DialogBattleNecromancy( const uint32_t raiseCount );
+        static void DialogBattleNecromancy( const uint32_t raiseCount, int monsterId );
 
         void FadeArena( bool clearMessageLog ) const;
 
@@ -203,6 +213,10 @@ namespace Battle
         }
 
         void ApplyAction( Command & );
+        int32_t getUnitSpellcastPosition( const Unit & caster, const Unit & target, int32_t destination = -1 );
+        bool canUnitSpellcast( const Unit & caster, const Unit & target );
+        Unit * getUnitSpellcastTarget( const Unit & caster, int32_t cellIndex );
+        void applyUnitSpellcast( Command & command );
 
         // Returns a list of targets that will be affected by the given spell casted by the given hero and applied
         // to a cell with a given index. This method can be used by external code to evaluate the applicability of
@@ -212,7 +226,9 @@ namespace Battle
             return GetTargetsForSpell( hero, spell, dst, false, nullptr );
         }
 
-        bool isSpellcastDisabled() const;
+        bool isSpellcastDisabled( const HeroBase * caster = nullptr ) const;
+        Unit * summonCreatures( const Spell & spell, const HeroBase & hero );
+        size_t getPhantomSummonCount( const Spell & spell, PlayerColor color ) const;
         bool isDisableCastSpell( const Spell & spell, std::string * msg = nullptr ) const;
 
         bool isAbleToResurrectFromGraveyard( const int32_t index, const Spell & spell ) const;
@@ -271,10 +287,14 @@ namespace Battle
 
         static std::vector<CastleDefenseStructure> getEarthQuakeSpellTargets();
 
-        static std::pair<uint32_t, uint32_t> getEarthquakeDamageRange( const HeroBase * commander );
+        static std::pair<uint32_t, uint32_t> getEarthquakeDamageRange( const HeroBase * commander, uint32_t power = 0 );
 
     private:
         void UnitTurn( const Units & orderHistory );
+        void castCreatureSpell( Unit & caster, const Spell & spell, const TargetsInfo & hitTargets );
+        void resolveReturning();
+        Indexes getFreeSummonPositions( PlayerColor color ) const;
+        std::vector<Unit *> createSummonedCreatures( const Spell & spell, const Army & army, PlayerColor color, uint32_t power, const HeroBase * hero );
 
         void TowerAction( const Tower & );
         void CatapultAction();
@@ -283,22 +303,26 @@ namespace Battle
         // structure still has enough hitpoints.
         void applyDamageToCastleDefenseStructure( const CastleDefenseStructure target, const int damage );
 
-        TargetsInfo GetTargetsForDamage( const Unit & attacker, Unit & defender, const int32_t dst, const Battle::CellDirection dir ) const;
-        TargetsInfo GetTargetsForSpell( const HeroBase * hero, const Spell & spell, const int32_t dst, bool applyRandomMagicResistance, bool * playResistSound );
+        TargetsInfo getAttackTargets( const Unit & attacker, Unit & defender, const int32_t dst, const Battle::CellDirection dir ) const;
+        TargetsInfo GetTargetsForSpell( const HeroBase * hero, const Spell & spell, const int32_t dst, bool applyRandomMagicResistance, bool * playResistSound, const Unit * creatureCaster = nullptr );
 
         static void TargetsApplyDamage( Unit & attacker, TargetsInfo & targets, uint32_t & resurrected );
-        static void TargetsApplySpell( const HeroBase * hero, const Spell & spell, TargetsInfo & targets );
+        static void TargetsApplySpell( const HeroBase * hero, const Spell & spell, TargetsInfo & targets, const Unit * creatureCaster = nullptr );
 
-        TargetsInfo TargetsForChainLightning( const HeroBase * hero, const int32_t attackedTroopIndex, const bool applyRandomMagicResistance );
-        std::vector<Unit *> FindChainLightningTargetIndexes( const HeroBase * hero, Unit * firstUnit, const bool applyRandomMagicResistance );
+        TargetsInfo TargetsForChainLightning( const HeroBase * hero, const int32_t attackedTroopIndex, const bool applyRandomMagicResistance, const Unit * creatureCaster = nullptr );
+        std::vector<Unit *> FindChainLightningTargetIndexes( const HeroBase * hero, Unit * firstUnit, const bool applyRandomMagicResistance, const Unit * creatureCaster = nullptr );
 
+        friend struct SpellTestAccess;
         void ApplyActionRetreat( const Command & cmd );
         void ApplyActionSurrender( const Command & cmd );
         void ApplyActionAttack( Command & cmd );
+        void fireMagicArrows( Unit & attacker, Unit & defender, int32_t destination );
+        void applyAreaShot( Command & cmd );
         void ApplyActionMove( Command & cmd );
         void ApplyActionSkip( Command & cmd );
         void ApplyActionMorale( Command & cmd );
         void ApplyActionSpellCast( Command & cmd );
+        void applySolmyrSpell( Command & cmd );
         void ApplyActionTower( Command & cmd );
         void ApplyActionCatapult( Command & cmd );
         void ApplyActionToggleAutoCombat( Command & cmd );
@@ -307,7 +331,7 @@ namespace Battle
         void _applyActionSpellSummonElemental( const Spell & spell );
         void _applyActionSpellMirrorImage( Command & cmd );
         void _applyActionSpellTeleport( Command & cmd );
-        void _applyActionSpellEarthquake();
+        void _applyActionSpellEarthquake( const Unit * creatureCaster = nullptr );
         void _applyActionSpellDefaults( Command & cmd, const Spell & spell );
 
         // Moves the given unit to a position where the index of the head cell is equal to 'dst'. If 'dst' is -1,
@@ -320,12 +344,11 @@ namespace Battle
         // then an attempt will be made to calculate it automatically based on the adjacency of the unit cells. If
         // the specified direction of the attack (dir) is negative, then an attempt will be made to calculate it
         // automatically. When an attack is made by firing a shot, the dir should be UNKNOWN (zero).
-        void BattleProcess( Unit & attacker, Unit & defender, int32_t tgt = -1, int dir = -1 );
+        void BattleProcess( Unit & attacker, Unit * defender, int32_t tgt = -1, int dir = -1 );
 
         // Creates and returns a fully combat-ready elemental, which will be already placed on the board. It's
         // the caller's responsibility to make sure that a given spell is capable of creating an elemental
         // before calling this method.
-        Unit * CreateElemental( const Spell & spell );
         // Creates and returns a mirror image of a given unit. The returned mirror image will have an invalid
         // position, which should be updated separately.
         Unit * CreateMirrorImage( Unit & unit );
@@ -353,13 +376,18 @@ namespace Battle
         Result _battleResult;
 
         Graveyard _graveyard;
+        std::array<SpellStorage, 2> _openingLearnedSpells;
+        std::array<SpellStorage, 2> _openingAddedSpells;
         SpellStorage _usedSpells;
+        PlayerColorsSet _dangerousMagicColors{ 0 };
+        PlayerColorsSet _solmyrSummonedColors{ 0 };
 
         Board board;
         BattlePathfinder _battlePathfinder;
         int _covrIcnId{ ICN::UNKNOWN };
 
         uint32_t _turnNumber{ 0 };
+        bool _openingUnitBuffsApplied{ false };
         // A set of colors of players for whom the auto combat mode is enabled
         PlayerColorsSet _autoCombatColors{ 0 };
 

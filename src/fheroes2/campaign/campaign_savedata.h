@@ -63,6 +63,9 @@ namespace Campaign
             return _currentScenarioInfoId.scenarioId;
         }
 
+        uint64_t getPlaythroughId() const { return _playthroughId; }
+        void ensurePlaythroughId( uint32_t legacySeed = 0 );
+
         const ScenarioInfoId & getCurrentScenarioInfoId() const
         {
             return _currentScenarioInfoId;
@@ -146,6 +149,7 @@ namespace Campaign
 
         int32_t _difficulty{ CampaignDifficulty::Default };
         int32_t _minDifficulty{ CampaignDifficulty::Default };
+        uint64_t _playthroughId{ 0 };
     };
 
     // Call this function only when playing campaign scenario.

@@ -1,0 +1,24 @@
+{
+  "skills": [
+    {
+      "id": "ARMORER",
+      "large": "large/armorer.png",
+      "compact": "compact/armorer.png"
+    },
+    {
+      "id": "OFFENSE",
+      "large": "large/offense.png",
+      "compact": "compact/offense.png"
+    },
+    {
+      "id": "DIVINATION",
+      "large": "large/divination.png",
+      "compact": "compact/divination.png"
+    },
+    {
+      "id": "HEALING",
+      "large": "large/healing.png",
+      "compact": "compact/healing.png"
+    }
+  ]
+}

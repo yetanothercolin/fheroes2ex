@@ -315,8 +315,11 @@ namespace Maps::Random_Generator
 
         if ( protectedObjectValue >= 13000 ) {
             // 227 -> 504 monster strength
-            return { Monster::RANDOM_MONSTER_LEVEL_4,
-                     { Monster::GIANT, Monster::PHOENIX, Monster::BONE_DRAGON, Monster::GREEN_DRAGON, Monster::RED_DRAGON, Monster::TITAN, Monster::BLACK_DRAGON } };
+            MonsterSelection result{ Monster::RANDOM_MONSTER_LEVEL_4,
+                                     { Monster::GIANT, Monster::PHOENIX, Monster::BONE_DRAGON, Monster::GREEN_DRAGON, Monster::RED_DRAGON,
+                                       Monster::TITAN, Monster::BLACK_DRAGON } };
+            if ( Monster( Monster::FROST_WYRM ).isRandomPoolEligible() ) result.allowedMonsters.push_back( Monster::FROST_WYRM );
+            return result;
         }
         if ( protectedObjectValue >= 11500 ) {
             // 70 -> 240 monster strength

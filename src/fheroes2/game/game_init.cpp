@@ -65,7 +65,7 @@ namespace
     const std::string_view rootDir{ "fheroes2" };
     const std::string_view filesDir{ "files" };
 
-    const char * const appCaption{ "fheroes2 engine, version: " ENGINE_VERSION };
+    const char * const appCaption{ "fheroes2ex engine, version: " ENGINE_VERSION };
 
     class DisplayInitializer final : public ComponentBase
     {
@@ -203,7 +203,7 @@ namespace Game
         }
 
         const std::string dataFiles = System::concatPath( dataDir, filesDir );
-        const std::string dataFilesSave = System::concatPath( dataFiles, "save" );
+        const std::string dataFilesSave = System::concatPath( System::concatPath( dataFiles, "save" ), "fheroes2ex" );
 
         // This call will also create dataDir and dataFiles
         System::MakeDirectory( dataFilesSave );

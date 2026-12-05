@@ -7,9 +7,7 @@ body:
   attributes:
     label: Preliminary checks
     options:
-    - label: I've checked that there aren't [**other open issues**](https://github.com/ihhub/fheroes2/issues?q=is%3Aissue) on the same topic.
-      required: true
-    - label: I've checked that this issue is reproducible on the [**latest snapshot build**](https://ihhub.github.io/fheroes2/INSTALL.html#snapshots-latest-builds).
+    - label: I've checked the [fork's open issues](https://github.com/yetanothercolin/fheroes2ex/issues) for this problem.
       required: true
 - type: dropdown
   attributes:
@@ -25,6 +23,16 @@ body:
     - Other
   validations:
     required: true
+- type: input
+  attributes:
+    label: Commit or build
+    description: If you built from source, include the output of git rev-parse --short HEAD.
+  validations:
+    required: true
+- type: input
+  attributes:
+    label: Ruleset and scenario
+    description: Include the ruleset and map or campaign if the problem happens in a game.
 - type: textarea
   attributes:
     label: Describe the bug
@@ -42,12 +50,7 @@ body:
       If possible, provide a save file to make it easier for developers to
       reproduce the issue. You can add it by placing your save file into a
       ZIP archive and then dragging and dropping the resulting archive file
-      into this section. If you do not want to provide a save file (for example,
-      because it is not required to reproduce the issue or is not available),
-      please indicate here the reason why the save file cannot be attached to
-      this bug report.
-  validations:
-    required: true
+      into this section.
 - type: textarea
   attributes:
     label: Additional info

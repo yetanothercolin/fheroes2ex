@@ -36,6 +36,7 @@
 
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
+#include "dialog_save_browser.h"
 #include "dir.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
@@ -216,14 +217,7 @@ namespace
 
     void sortMapInfos( MapsFileInfoList & mapInfos )
     {
-        const SaveFileSortingMethod sortType = Settings::Get().getSaveFileSortingMethod();
-        if ( sortType == SaveFileSortingMethod::FILENAME ) {
-            std::sort( mapInfos.begin(), mapInfos.end(), Maps::FileInfo::CompareByFileName{} );
-        }
-        else {
-            assert( sortType == SaveFileSortingMethod::TIMESTAMP );
-            std::sort( mapInfos.begin(), mapInfos.end(), Maps::FileInfo::CompareByTimestamp{} );
-        }
+        std::sort( mapInfos.begin(), mapInfos.end(), Maps::FileInfo::CompareByTimestamp{} );
     }
 
     MapsFileInfoList getSortedMapsFileInfoList()
@@ -251,73 +245,6 @@ namespace
                                                      const std::string & lastChoice )
     {
         return std::find_if( begin, end, [&lastChoice]( const Maps::FileInfo & info ) { return info.filename == lastChoice; } );
-    }
-
-    MapsFileInfoList::const_iterator findInMapInfos( const MapsFileInfoList::const_iterator & begin, const MapsFileInfoList::const_iterator & end,
-                                                     const std::string & lastChoice, const uint32_t lastChoiceTimestamp, const SaveFileSortingMethod sortingMethod )
-    {
-        switch ( sortingMethod ) {
-        case SaveFileSortingMethod::FILENAME: {
-#ifdef WITH_DEBUG
-            assert( std::is_sorted( begin, end, Maps::FileInfo::CompareByFileName{} ) );
-#endif
-
-            // With case-insensitive sorting, there may be several "identical" file names on the case-sensitive file system
-            const auto [beginSameFileName, endSameFileName] = std::equal_range( begin, end, lastChoice, Maps::FileInfo::CompareByFileName{} );
-
-            if ( const MapsFileInfoList::const_iterator iter = findInMapInfos( beginSameFileName, endSameFileName, lastChoice ); iter != endSameFileName ) {
-                return iter;
-            }
-
-            break;
-        }
-        case SaveFileSortingMethod::TIMESTAMP: {
-#ifdef WITH_DEBUG
-            assert( std::is_sorted( begin, end, Maps::FileInfo::CompareByTimestamp{} ) );
-#endif
-
-            const auto [beginSameTimestamp, endSameTimestamp] = std::equal_range( begin, end, lastChoiceTimestamp, Maps::FileInfo::CompareByTimestamp{} );
-
-            if ( const MapsFileInfoList::const_iterator iter = findInMapInfos( beginSameTimestamp, endSameTimestamp, lastChoice ); iter != endSameTimestamp ) {
-                return iter;
-            }
-
-            break;
-        }
-        default:
-            assert( 0 );
-            break;
-        }
-
-        return end;
-    }
-
-    MapsFileInfoList::const_iterator findInMapInfos( const MapsFileInfoList::const_iterator & begin, const MapsFileInfoList::const_iterator & end,
-                                                     const std::string & lastChoice, const SaveFileSortingMethod sortingMethod )
-    {
-        switch ( sortingMethod ) {
-        case SaveFileSortingMethod::FILENAME: {
-#ifdef WITH_DEBUG
-            assert( std::is_sorted( begin, end, Maps::FileInfo::CompareByFileName{} ) );
-#endif
-
-            // With case-insensitive sorting, there may be several "identical" file names on the case-sensitive file system
-            const auto [beginSameFileName, endSameFileName] = std::equal_range( begin, end, lastChoice, Maps::FileInfo::CompareByFileName{} );
-
-            if ( const MapsFileInfoList::const_iterator iter = findInMapInfos( beginSameFileName, endSameFileName, lastChoice ); iter != endSameFileName ) {
-                return iter;
-            }
-
-            break;
-        }
-        case SaveFileSortingMethod::TIMESTAMP:
-            return findInMapInfos( begin, end, lastChoice );
-        default:
-            assert( 0 );
-            break;
-        }
-
-        return end;
     }
 
     std::string selectFileListSimple( const std::string & header, const std::string & lastfile, const bool isEditing )
@@ -381,7 +308,6 @@ namespace
 
         Settings & settings = Settings::Get();
         const bool isEvilInterface = settings.isEvilInterfaceEnabled();
-        const SaveFileSortingMethod fileSortingMethod = settings.getSaveFileSortingMethod();
 
         int32_t scrollbarOffsetX = dialogArea.x + dialogArea.width - 35;
         background.renderScrollbarBackground( { scrollbarOffsetX, listRoi.y, listRoi.width, listRoi.height }, isEvilInterface );
@@ -404,7 +330,7 @@ namespace
         if ( !lastfile.empty() ) {
             filename = System::GetStem( lastfile );
             charInsertPos = filename.size();
-            const MapsFileInfoList::const_iterator it = findInMapInfos( lists.cbegin(), lists.cend(), lastfile, fileSortingMethod );
+            const MapsFileInfoList::const_iterator it = findInMapInfos( lists.cbegin(), lists.cend(), lastfile );
 
             if ( it != lists.cend() ) {
                 listbox.SetCurrent( std::distance( lists.cbegin(), it ) );
@@ -446,63 +372,8 @@ namespace
         const fheroes2::Text nameHeader( _( "saveLoadDialog|Name" ), fheroes2::FontType::normalYellow() );
         nameHeader.drawInRoi( nameHeaderRoi.x, nameHeaderRoi.y + ( nameHeaderRoi.height - nameHeader.height() ) / 2 + 3, nameHeaderRoi.width, display, nameHeaderRoi );
 
-        const fheroes2::Text dateHeader( _( "saveLoadDialog|Date" ), fheroes2::FontType::normalYellow() );
+        const fheroes2::Text dateHeader( std::string( _( "saveLoadDialog|Date" ) ) + " v", fheroes2::FontType::normalYellow() );
         dateHeader.drawInRoi( dateHeaderRoi.x, dateHeaderRoi.y + ( dateHeaderRoi.height - dateHeader.height() ) / 2 + 3, dateHeaderRoi.width, display, dateHeaderRoi );
-
-        // Draw radio buttons for toggling between sorting methods.
-        const int sortMarkIcnID = isEvilInterface ? ICN::CELLWIN_EVIL : ICN::CELLWIN;
-        const fheroes2::Sprite & markBackground = Assets::getImage( sortMarkIcnID, 4 );
-
-        const fheroes2::Rect markBackgroundNameRoi( nameHeaderRoi.x + 5, nameHeaderRoi.y + 6, markBackground.width(), markBackground.height() );
-        const fheroes2::Rect markBackgroundDateRoi( dateTimeOffsetX + 5, nameHeaderRoi.y + 6, markBackground.width(), markBackground.height() );
-        fheroes2::Blit( markBackground, display, markBackgroundNameRoi );
-        fheroes2::Blit( markBackground, display, markBackgroundDateRoi );
-
-        const fheroes2::Sprite & mark = Assets::getImage( sortMarkIcnID, 5 );
-
-        if ( fileSortingMethod == SaveFileSortingMethod::FILENAME ) {
-            fheroes2::Blit( mark, display, { markBackgroundNameRoi.x + 3, markBackgroundNameRoi.y + 3, mark.width(), mark.height() } );
-        }
-        else {
-            fheroes2::Blit( mark, display, { markBackgroundDateRoi.x + 3, markBackgroundDateRoi.y + 3, mark.width(), mark.height() } );
-        }
-
-        // Redraw sort radio buttons, sort file list in new method, and return whether to redraw the list.
-        auto switchFileSorting
-            = [&markBackgroundNameRoi, &markBackgroundDateRoi, &markBackground, &mark, &display, &listbox, &lists, &settings]( const bool doSortByDate ) {
-                  const fheroes2::Rect roiMarkBackground = doSortByDate ? markBackgroundNameRoi : markBackgroundDateRoi;
-                  const fheroes2::Rect roiMark = doSortByDate ? markBackgroundDateRoi : markBackgroundNameRoi;
-                  fheroes2::Blit( markBackground, display, roiMarkBackground );
-                  fheroes2::Blit( mark, display, { roiMark.x + 3, roiMark.y + 3, roiMark.width, roiMark.height } );
-
-                  const int currentId = listbox.getCurrentId();
-                  std::string lastChoice{};
-                  uint32_t lastChoiceTimestamp{};
-                  if ( currentId >= 0 && static_cast<size_t>( currentId ) < lists.size() ) {
-                      lastChoice = lists[currentId].filename;
-                      lastChoiceTimestamp = lists[currentId].timestamp;
-                  }
-
-                  settings.setSaveFileSortingMethod( doSortByDate ? SaveFileSortingMethod::TIMESTAMP : SaveFileSortingMethod::FILENAME );
-                  sortMapInfos( lists );
-
-                  bool redrawNeeded = false;
-
-                  // Re-select the last selected file if any, unless we're typing in the list box
-                  if ( !lastChoice.empty() ) {
-                      const MapsFileInfoList::const_iterator it
-                          = findInMapInfos( lists.cbegin(), lists.cend(), lastChoice, lastChoiceTimestamp, settings.getSaveFileSortingMethod() );
-
-                      if ( it != lists.cend() ) {
-                          const int newId = static_cast<int>( std::distance( lists.cbegin(), it ) );
-                          if ( newId != currentId ) {
-                              listbox.SetCurrent( newId );
-                              redrawNeeded = true;
-                          }
-                      }
-                  }
-                  return redrawNeeded;
-              };
 
         if ( isEditing ) {
             // Render a button to open the Virtual Keyboard window.
@@ -598,14 +469,6 @@ namespace
                     result = System::concatPath( Game::GetSaveDir(), filename + Game::GetSaveFileExtension() );
                 }
             }
-            else if ( le.MouseClickLeft( nameHeaderRoi ) && settings.getSaveFileSortingMethod() != SaveFileSortingMethod::FILENAME ) {
-                listUpdated = true;
-                needRedraw = switchFileSorting( false );
-            }
-            else if ( le.MouseClickLeft( dateHeaderRoi ) && settings.getSaveFileSortingMethod() != SaveFileSortingMethod::TIMESTAMP ) {
-                listUpdated = true;
-                needRedraw = switchFileSorting( true );
-            }
             else if ( isEditing ) {
                 assert( textInput != nullptr );
 
@@ -667,10 +530,10 @@ namespace
                 fheroes2::showStandardTextMessage( _( "Open Virtual Keyboard" ), _( "Click to open the Virtual Keyboard dialog." ), Dialog::ZERO );
             }
             else if ( le.isMouseRightButtonPressedInArea( nameHeaderRoi ) ) {
-                fheroes2::showStandardTextMessage( _( "Sort by Name" ), _( "Click here if you wish to sort save files by their name." ), Dialog::ZERO );
+                fheroes2::showStandardTextMessage( _( "saveLoadDialog|Name" ), _( "The save file name." ), Dialog::ZERO );
             }
             else if ( le.isMouseRightButtonPressedInArea( dateHeaderRoi ) ) {
-                fheroes2::showStandardTextMessage( _( "Sort by Date" ), _( "Click here if you you wish to sort save files by their last modified date." ), Dialog::ZERO );
+                fheroes2::showStandardTextMessage( _( "saveLoadDialog|Date" ), _( "Saves are listed newest first." ), Dialog::ZERO );
             }
 
             // TODO: ListBox::SetCurrent() call should update needRedraw variable as it changes the internal UI view of the class.
@@ -723,12 +586,6 @@ namespace
             }
         }
 
-        const SaveFileSortingMethod lastFileSortingMethod = settings.getSaveFileSortingMethod();
-
-        if ( lastFileSortingMethod != fileSortingMethod ) {
-            settings.Save( Settings::configFileName );
-        }
-
         return result;
     }
 }
@@ -748,6 +605,6 @@ namespace Dialog
     std::string SelectFileLoad()
     {
         const std::string & lastfile = Game::GetLastSaveName();
-        return selectFileListSimple( _( "File to Load:" ), ( !lastfile.empty() ? lastfile : "" ), false );
+        return fheroes2ex::selectGroupedSaveFile( lastfile );
     }
 }

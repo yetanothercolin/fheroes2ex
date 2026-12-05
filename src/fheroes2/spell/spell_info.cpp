@@ -39,7 +39,9 @@
 #include "monster.h"
 #include "mp2.h"
 #include "players.h"
+#include "scenario_rules.h"
 #include "settings.h"
+#include "skill.h"
 #include "spell.h"
 #include "tools.h"
 #include "translations.h"
@@ -66,14 +68,30 @@ namespace
 
 namespace fheroes2
 {
+    uint32_t getEffectiveSpellPower( const Spell & spell, const uint32_t power, const HeroBase * hero )
+    {
+        return spell == Spell::ARMAGEDDON && hero && hero->hasEmpoweredArmageddon()
+                   ? static_cast<uint32_t>( std::min<uint64_t>( static_cast<uint64_t>( power ) * 2, UINT32_MAX ) ) : power;
+    }
+    uint32_t applyElementalArtifactDamageBonuses( const Spell & spell, uint32_t damage, const HeroBase * hero )
+    {
+        if ( !hero || ( !spell.isElementalSpell() && spell != Spell::METEORSHOWER && spell != Spell::ARMAGEDDON ) ) {
+            return damage;
+        }
+        for ( const int32_t value : hero->GetBagArtifacts().getTotalArtifactMultipliedPercent( ArtifactBonusType::ELEMENTAL_SPELL_EXTRA_EFFECTIVENESS_PERCENT ) ) {
+            damage = static_cast<uint32_t>( std::min<uint64_t>( static_cast<uint64_t>( damage ) * ( 100 + value ) / 100, UINT32_MAX ) );
+        }
+        return damage;
+    }
+
     uint32_t getSpellDamage( const Spell & spell, const uint32_t spellPower, const HeroBase * hero )
     {
         assert( spellPower > 0 );
 
-        uint32_t damage = spell.Damage() * spellPower;
+        uint32_t damage = spell.Damage() * getEffectiveSpellPower( spell, spellPower, hero );
 
         if ( hero == nullptr ) {
-            return damage;
+            return applyElementalArtifactDamageBonuses( spell, damage, hero );
         }
 
         ArtifactBonusType type = ArtifactBonusType::NONE;
@@ -98,7 +116,7 @@ namespace fheroes2
         }
 
         if ( type == ArtifactBonusType::NONE ) {
-            return damage;
+            return applyElementalArtifactDamageBonuses( spell, damage, hero );
         }
 
         const std::vector<int32_t> extraDamagePercentage = hero->GetBagArtifacts().getTotalArtifactMultipliedPercent( type );
@@ -106,36 +124,39 @@ namespace fheroes2
             damage = damage * ( 100 + value ) / 100;
         }
 
-        return damage;
+        return applyElementalArtifactDamageBonuses( spell, damage, hero );
     }
 
     uint32_t getSummonMonsterCount( const Spell & spell, const uint32_t spellPower, const HeroBase * hero )
     {
+        if ( spell == Spell::SUMMONGENIE ) return 1;
         assert( spellPower > 0 );
 
-        uint32_t monsterCount = spell.ExtraValue() * spellPower;
+        return getSummoningSpellEffect( spell.ExtraValue() * spellPower, hero );
+    }
 
+    uint32_t getSummoningSpellEffect( uint32_t value, const HeroBase * hero )
+    {
         if ( hero == nullptr ) {
-            return monsterCount;
+            return value;
         }
 
         const std::vector<int32_t> summonSpellExtraEffectPercent
             = hero->GetBagArtifacts().getTotalArtifactMultipliedPercent( ArtifactBonusType::SUMMONING_SPELL_EXTRA_EFFECTIVENESS_PERCENT );
 
-        for ( const int32_t value : summonSpellExtraEffectPercent ) {
-            monsterCount = monsterCount * ( 100 + value ) / 100;
+        for ( const int32_t percent : summonSpellExtraEffectPercent ) {
+            value = static_cast<uint32_t>( std::min<uint64_t>( UINT32_MAX, uint64_t{ value } * ( 100 + percent ) / 100 ) );
         }
 
-        return monsterCount;
+        return value;
     }
 
     uint32_t getHPRestorePoints( const Spell & spell, const uint32_t spellPower, const HeroBase * hero )
     {
-        (void)hero;
-
         assert( spellPower > 0 );
 
-        return spell.Restore() * spellPower;
+        const uint32_t bonus = hero ? hero->GetSecondarySkillValue( Skill::Secondary::HEALING ) : 0;
+        return static_cast<uint32_t>( static_cast<uint64_t>( spell.Restore() ) * spellPower * ( 100 + bonus ) / 100 );
     }
 
     uint32_t getResurrectPoints( const Spell & spell, const uint32_t spellPower, const HeroBase * hero )
@@ -155,7 +176,8 @@ namespace fheroes2
             resurrectionPoints = resurrectionPoints * ( 100 + value ) / 100;
         }
 
-        return resurrectionPoints;
+        const uint32_t bonus = hero->GetSecondarySkillValue( Skill::Secondary::HEALING );
+        return static_cast<uint32_t>( static_cast<uint64_t>( resurrectionPoints ) * ( 100 + bonus ) / 100 );
     }
 
     uint32_t getGuardianMonsterCount( const Spell & spell, const uint32_t spellPower )
@@ -215,8 +237,18 @@ namespace fheroes2
     {
         std::string description = spell.GetDescription();
         updateSpellDescription( spell, description );
+        if ( const auto castLimit = fheroes2ex::ScenarioRules::get().spellCastLimit( spell.GetID(), world.w() ) ) {
+            std::string limit = _( "Casts per day: %{limit}." );
+            StringReplace( limit, "%{limit}", *castLimit );
+            description += "\n\n" + limit;
+            if ( const auto * adventureHero = dynamic_cast<const Heroes *>( hero ) ) {
+                std::string used = _( "Used today: %{count}." );
+                StringReplace( used, "%{count}", adventureHero->getDimensionDoorUses() );
+                description += ' ' + used;
+            }
+        }
 
-        if ( hero == nullptr ) {
+        if ( hero == nullptr || spell == Spell::BANISH || spell == Spell::SUMMONGENIE ) {
             return description;
         }
 
@@ -239,7 +271,7 @@ namespace fheroes2
             const uint32_t summonCount = getSummonMonsterCount( spell, hero->GetPower(), hero );
 
             description += "\n\n";
-            description += _( "This spell summons\n%{count} %{monster}." );
+            description += spell == Spell::PHANTOMARCHERS ? _( "Each stack contains %{count} %{monster}." ) : _( "This spell summons\n%{count} %{monster}." );
             StringReplace( description, "%{count}", summonCount );
             StringReplace( description, "%{monster}", monster.GetPluralName( summonCount ) );
 

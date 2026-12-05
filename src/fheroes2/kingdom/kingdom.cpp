@@ -584,7 +584,7 @@ Funds Kingdom::GetIncome( int type /* = INCOME_ALL */ ) const
 
             // statue
             if ( castle->isBuild( BUILD_STATUE ) )
-                totalIncome += ProfitConditions::FromBuilding( BUILD_STATUE, 0 );
+                totalIncome += ProfitConditions::FromBuilding( BUILD_STATUE, 0, castle->hasGildedStatue() );
 
             // dungeon for warlock
             if ( castle->isBuild( BUILD_SPEC ) && Race::WRLK == castle->GetRace() )
@@ -860,6 +860,21 @@ bool Kingdom::IsTileVisibleFromCrystalBall( const int32_t dest ) const
     }
 
     return false;
+}
+
+bool Kingdom::isIdentifyHeroActive() const
+{
+    return Modes( IDENTIFYHERO ) || std::any_of( heroes.begin(), heroes.end(), []( const Heroes * hero ) { return hero->hasClairvoyance(); } );
+}
+
+bool Kingdom::isMonsterUnderVisionSpell( const int32_t monsterIndex ) const
+{
+    if ( _monstersUnderVision.count( monsterIndex ) > 0 ) {
+        return true;
+    }
+    return std::any_of( heroes.begin(), heroes.end(), [monsterIndex]( const Heroes * hero ) {
+        return hero->hasClairvoyance() && Maps::GetStraightLineDistance( hero->GetIndex(), monsterIndex ) <= Heroes::GetVisionsDistance();
+    } );
 }
 
 Cost Kingdom::_getKingdomStartingResources( const int difficulty ) const

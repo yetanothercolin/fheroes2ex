@@ -50,6 +50,9 @@ uint64_t Battle::Command::updatePCG32Stream( uint64_t stream ) const
         Rand::combineSeedWithValueHash( stream, at( 4 ) );
         break;
 
+    case CommandType::AREA_SHOT:
+    case CommandType::SOLMYR_SPELLCAST:
+    case CommandType::UNIT_SPELLCAST:
     case CommandType::MOVE:
     case CommandType::SPELLCAST:
     case CommandType::MORALE:

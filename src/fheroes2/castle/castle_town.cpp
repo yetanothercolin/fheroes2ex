@@ -21,6 +21,7 @@
  *   59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.             *
  ***************************************************************************/
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <functional>
@@ -36,6 +37,7 @@
 #include "dialog.h"
 #include "game_assets.h"
 #include "game_hotkeys.h"
+#include "game_delays.h"
 #include "heroes.h"
 #include "heroes_base.h"
 #include "heroes_recruits.h"
@@ -64,10 +66,55 @@
 #include "ui_tool.h"
 #include "world.h"
 
-int Castle::DialogBuyHero( const Heroes * hero ) const
+namespace
+{
+    void makeRerollButton( fheroes2::ButtonSprite & button )
+    {
+        const bool evil = Settings::Get().isEvilInterfaceEnabled();
+        fheroes2::Sprite released, pressed;
+        const auto & stone = Assets::getImage( evil ? ICN::STONEBAK_EVIL : ICN::STONEBAK, 0 );
+        for ( auto * sprite : { &released, &pressed } ) {
+            sprite->resize( 26, 26 );
+            fheroes2::Copy( stone, 0, 0, *sprite, 0, 0, 26, 26 );
+            const int32_t offset = sprite == &pressed ? 1 : 0;
+            const uint8_t light = fheroes2::GetColorId( 195, 155, 95 );
+            const uint8_t dark = fheroes2::GetColorId( 65, 45, 25 );
+            fheroes2::DrawRect( *sprite, { 0, 0, 26, 26 }, dark );
+            fheroes2::DrawLine( *sprite, { 1, 1 }, { 24, 1 }, offset ? dark : light );
+            fheroes2::DrawLine( *sprite, { 1, 1 }, { 1, 24 }, offset ? dark : light );
+            fheroes2::DrawLine( *sprite, { 1, 24 }, { 24, 24 }, offset ? light : dark );
+            fheroes2::DrawLine( *sprite, { 24, 1 }, { 24, 24 }, offset ? light : dark );
+            const uint8_t color = fheroes2::GetColorId( 245, 225, 165 );
+            fheroes2::DrawRect( *sprite, { 5 + offset, 5 + offset, 16, 16 }, color );
+            for ( const fheroes2::Point point : { fheroes2::Point{ 8, 8 }, { 16, 8 }, { 12, 12 }, { 8, 16 }, { 16, 16 } } ) {
+                fheroes2::Fill( *sprite, point.x + offset, point.y + offset, 2, 2, color );
+            }
+        }
+        button.setSprite( released, pressed );
+    }
+
+}
+
+std::string Castle::GetRerollHeroHelp()
+{
+    std::string help = _( "Hire and dismiss this hero to replace the offer. Shortcut: %{key}." );
+    StringReplace( help, "%{key}", Game::getHotKeyNameByEventId( Game::HotKeyEvent::TOWN_REROLL_HERO ) );
+    return help;
+}
+
+bool Castle::ConfirmRerollHero( const Heroes * hero ) const
+{
+    if ( !CanRerollHero( hero ) ) return false;
+    std::string message = _( "Spend %{gold} gold to replace %{name}'s recruitment offer? The hero will be hired and dismissed, and their army will be lost." );
+    StringReplace( message, "%{gold}", PaymentConditions::RecruitHero().gold );
+    StringReplace( message, "%{name}", hero->GetName() );
+    return fheroes2::showStandardTextMessage( _( "Reroll Hero" ), message, Dialog::YES | Dialog::NO ) == Dialog::YES;
+}
+
+Castle::HeroRecruitAction Castle::DialogBuyHero( const Heroes * hero ) const
 {
     if ( !hero ) {
-        return Dialog::CANCEL;
+        return HeroRecruitAction::Cancel;
     }
 
     fheroes2::Display & display = fheroes2::Display::instance();
@@ -96,7 +143,7 @@ int Castle::DialogBuyHero( const Heroes * hero ) const
 
     StringReplace( str, "%{name}", hero->GetName() );
     StringReplace( str, "%{value}", hero->GetLevel() );
-    StringReplace( str, "%{race}", Race::String( hero->GetRace() ) );
+    StringReplace( str, "%{race}", hero->getClassName() );
     StringReplace( str, "%{count}", count );
 
     const fheroes2::Text heroDescriptionText( std::move( str ), fheroes2::FontType::normalWhite() );
@@ -120,6 +167,12 @@ int Castle::DialogBuyHero( const Heroes * hero ) const
     pos.y = pos.y + 6;
     hero->PortraitRedraw( pos.x, pos.y, PORT_BIG, display );
 
+    fheroes2::ButtonSprite buttonReroll( heroPortraitArea.x + heroPortraitArea.width + 8, heroPortraitArea.y + heroPortraitArea.height - 30 );
+    makeRerollButton( buttonReroll );
+    std::string rerollReason;
+    if ( !CanRerollHero( hero, &rerollReason ) ) buttonReroll.disable();
+    buttonReroll.draw();
+
     pos.y += portrait_frame.height() + spacer;
     heroDescriptionText.draw( dialogRoi.x, pos.y + 2, fheroes2::boxAreaWidthPx, display );
 
@@ -141,16 +194,23 @@ int Castle::DialogBuyHero( const Heroes * hero ) const
     while ( le.HandleEvents() ) {
         const int result = buttonGroup.processEvents();
         if ( result != Dialog::ZERO ) {
-            return result;
+            return result == Dialog::OK ? HeroRecruitAction::Recruit : HeroRecruitAction::Cancel;
         }
 
-        if ( le.isMouseRightButtonPressedInArea( heroPortraitArea ) ) {
+        buttonReroll.drawOnState( le.isMouseLeftButtonPressedInArea( buttonReroll.area() ) );
+        if ( buttonReroll.isEnabled() && ( le.MouseClickLeft( buttonReroll.area() ) || Game::HotKeyPressEvent( Game::HotKeyEvent::TOWN_REROLL_HERO ) )
+             && ConfirmRerollHero( hero ) ) return HeroRecruitAction::Reroll;
+
+        if ( le.isMouseRightButtonPressedInArea( buttonReroll.area() ) ) {
+            fheroes2::showStandardTextMessage( _( "Reroll Hero" ), buttonReroll.isEnabled() ? GetRerollHeroHelp() : rerollReason, Dialog::ZERO );
+        }
+        else if ( le.isMouseRightButtonPressedInArea( heroPortraitArea ) ) {
             Dialog::QuickInfo( *hero );
         }
         else if ( le.isMouseRightButtonPressedInArea( buttonOkay.area() ) ) {
             std::string recruitHero = _( "Recruit %{name} the %{race}" );
             StringReplace( recruitHero, "%{name}", hero->GetName() );
-            StringReplace( recruitHero, "%{race}", Race::String( hero->GetRace() ) );
+            StringReplace( recruitHero, "%{race}", hero->getClassName() );
             recruitHero += '.';
             fheroes2::showStandardTextMessage( _( "Okay" ), std::move( recruitHero ), Dialog::ZERO );
         }
@@ -159,10 +219,10 @@ int Castle::DialogBuyHero( const Heroes * hero ) const
         }
     }
 
-    return Dialog::CANCEL;
+    return HeroRecruitAction::Cancel;
 }
 
-int Castle::DialogBuyCastle( const bool hasButtons /* = true */ ) const
+int Castle::DialogBuyCastle( const bool hasButtons /* = true */ )
 {
     const BuildingInfo info( *this, BUILD_CASTLE );
     return info.DialogBuyBuilding( hasButtons ) ? Dialog::OK : Dialog::CANCEL;
@@ -170,13 +230,8 @@ int Castle::DialogBuyCastle( const bool hasButtons /* = true */ ) const
 
 Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwellingTobuild )
 {
-    if ( !isBuild( BUILD_CASTLE ) ) {
-        // It is not possible to open this dialog without a built castle!
-        assert( 0 );
-        return ConstructionDialogResult::DoNothing;
-    }
-
     dwellingTobuild = BUILD_NOTHING;
+    const bool hasCastle = isCastle();
 
     // setup cursor
     const CursorRestorer cursorRestorer( true, Cursor::POINTER );
@@ -332,9 +387,26 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
     buildingMoat.Redraw();
 
     // captain
-    BuildingInfo buildingCaptain( *this, BUILD_CAPTAIN );
+    BuildingInfo buildingCaptain( *this, hasCastle ? BUILD_CAPTAIN : BUILD_CASTLE );
     buildingCaptain.SetPos( cur_pt.x + 444, cur_pt.y + 165 );
-    buildingCaptain.Redraw();
+    fheroes2::ButtonSprite buildCastleButton( cur_pt.x + 444, cur_pt.y + 176 );
+    if ( hasCastle ) {
+        buildingCaptain.Redraw();
+    }
+    else {
+        const auto & stone = Assets::getImage( isEvilInterface ? ICN::STONEBAK_EVIL : ICN::STONEBAK, 0 );
+        fheroes2::Copy( stone, 444, 165, display, cur_pt.x + 444, cur_pt.y + 165, 196, 82 );
+        fheroes2::Sprite released, pressed;
+        fheroes2::makeButtonSprites( released, pressed, _( "BUILD CASTLE" ), { 180, 56 }, isEvilInterface,
+                                    isEvilInterface ? ICN::STONEBAK_EVIL : ICN::STONEBAK );
+        buildCastleButton.setSprite( released, pressed );
+        const auto status = CheckBuyBuilding( BUILD_CASTLE );
+        if ( status != BuildingStatus::ALLOW_BUILD && status != BuildingStatus::LACK_RESOURCES ) {
+            buildCastleButton.disable();
+        }
+        buildCastleButton.draw();
+    }
+    const auto & captainActionArea = hasCastle ? buildingCaptain.GetArea() : buildCastleButton.area();
 
     // combat format
     const fheroes2::Sprite & spriteSpreadArmyFormat = Assets::getImage( ICN::HSICONS, 9 );
@@ -404,8 +476,11 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
 
     std::string not_allow1_msg;
     std::string not_allow2_msg;
-    const bool allow_buy_hero1 = hero1 ? AllowBuyHero( &not_allow1_msg ) : false;
-    const bool allow_buy_hero2 = hero2 ? AllowBuyHero( &not_allow2_msg ) : false;
+    bool allow_buy_hero1 = hasCastle && hero1 && AllowBuyHero( &not_allow1_msg );
+    bool allow_buy_hero2 = hasCastle && hero2 && AllowBuyHero( &not_allow2_msg );
+    if ( !hasCastle ) {
+        not_allow1_msg = not_allow2_msg = _( "Build a castle to recruit heroes." );
+    }
 
     // first hero
     dst_pt.x = cur_pt.x + 443;
@@ -482,13 +557,65 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
     const fheroes2::Rect & rectResource = fheroes2::drawResourcePanel( GetKingdom().GetFunds(), display, cur_pt );
     const fheroes2::Rect resActiveArea( rectResource.x, rectResource.y, rectResource.width, buttonExit.area().y - rectResource.y - 3 );
 
-    auto recruitHeroDialog = [this, &buttonExit]( Heroes * hero ) {
-        const fheroes2::ButtonRestorer exitRestorer( buttonExit );
-        if ( Dialog::OK == DialogBuyHero( hero ) ) {
-            RecruitHero( hero );
-            return true;
+    const auto redrawRecruitmentRestrictions = [&]() {
+        const auto & deny = Assets::getImage( ICN::TOWNWIND, 12 );
+        if ( !allow_buy_hero1 ) fheroes2::Blit( deny, display, rectHero1.x + 99 - deny.width(), rectHero1.y + 91 - deny.height() );
+        if ( !allow_buy_hero2 ) fheroes2::Blit( deny, display, rectHero2.x + 99 - deny.width(), rectHero2.y + 91 - deny.height() );
+    };
+
+    const auto rerollHero = [&]( Heroes * hero ) {
+        const bool first = hero == hero1;
+        const fheroes2::Rect & rect = first ? rectHero1 : rectHero2;
+        const auto oldPortrait = fheroes2::Crop( display, rect.x, rect.y, rect.width, rect.height );
+        if ( !RerollHero( hero ) ) return;
+        hero1 = kingdom.GetRecruits().GetHero1();
+        hero2 = kingdom.GetRecruits().GetHero2();
+        allow_buy_hero1 = hero1 && AllowBuyHero( &not_allow1_msg );
+        allow_buy_hero2 = hero2 && AllowBuyHero( &not_allow2_msg );
+        for ( const auto & entry : { std::make_pair( hero1, rectHero1 ), std::make_pair( hero2, rectHero2 ) } ) {
+            if ( entry.first ) entry.first->PortraitRedraw( entry.second.x, entry.second.y, PORT_BIG, display );
+            else {
+                const auto & empty = Assets::getImage( ICN::STRIP, 3 );
+                fheroes2::Copy( empty, 0, 0, display, entry.second.x, entry.second.y, entry.second.width, entry.second.height );
+            }
         }
+        for ( auto * building : { &dwelling1, &dwelling2, &dwelling3, &dwelling4, &dwelling5, &dwelling6, &buildingMageGuild,
+                                  &buildingTavern, &buildingThievesGuild, &buildingShipyard, &buildingStatue, &buildingMarketplace,
+                                  &buildingWell, &buildingWel2, &buildingSpec, &buildingLTurret, &buildingRTurret, &buildingMoat, &buildingCaptain } ) {
+            building->refreshStatus();
+            building->Redraw();
+        }
+        fheroes2::drawResourcePanel( kingdom.GetFunds(), display, cur_pt );
+        redrawRecruitmentRestrictions();
+        const auto newPortrait = fheroes2::Crop( display, rect.x, rect.y, rect.width, rect.height );
+        auto & events = LocalEvent::Get();
+        int alpha = 0;
+        Game::passCustomAnimationDelay( 25 );
+        while ( alpha < 255 && events.HandleEvents( Game::isCustomDelayNeeded( 25 ) ) ) {
+            if ( !Game::validateCustomAnimationDelay( 25 ) ) continue;
+            alpha = std::min( 255, alpha + 32 );
+            fheroes2::Copy( oldPortrait, 0, 0, display, rect.x, rect.y, rect.width, rect.height );
+            fheroes2::AlphaBlit( newPortrait, display, rect.x, rect.y, static_cast<uint8_t>( alpha ) );
+            display.render();
+        }
+        fheroes2::Copy( newPortrait, 0, 0, display, rect.x, rect.y, rect.width, rect.height );
+        events.reset();
+        display.render();
+    };
+
+    auto recruitHeroDialog = [this, &buttonExit, &rerollHero]( Heroes * hero ) {
+        const fheroes2::ButtonRestorer exitRestorer( buttonExit );
+        const auto action = DialogBuyHero( hero );
+        if ( action == HeroRecruitAction::Recruit ) return RecruitHero( hero ) != nullptr;
+        if ( action == HeroRecruitAction::Reroll ) rerollHero( hero );
         return false;
+    };
+
+    const auto previewHeroDialog = [&]( Heroes * hero ) {
+        const int action = hero->OpenDialog( true, true, false, false, false, false,
+                                             fheroes2::getLanguageFromAbbreviation( conf.getGameLanguage() ), this );
+        fheroes2::fadeInDisplay( restorer.rect(), !display.isDefaultSize() );
+        if ( action == Dialog::REROLL ) rerollHero( hero );
     };
 
     std::string defaultTitle( _( "Castle Options. Month: %{month}, Week: %{week}, Day: %{day}" ) );
@@ -555,7 +682,7 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
         else if ( le.isMouseCursorPosInArea( buildingMoat.GetArea() ) ) {
             buildingMoat.SetStatusMessage( statusBar );
         }
-        else if ( le.isMouseCursorPosInArea( buildingCaptain.GetArea() ) ) {
+        else if ( le.isMouseCursorPosInArea( captainActionArea ) ) {
             buildingCaptain.SetStatusMessage( statusBar );
         }
         else if ( hero1 && le.isMouseCursorPosInArea( rectHero1 ) ) {
@@ -565,7 +692,7 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
             else {
                 std::string str = _( "Recruit %{name} the %{race}" );
                 StringReplace( str, "%{name}", hero1->GetName() );
-                StringReplace( str, "%{race}", Race::String( hero1->GetRace() ) );
+                StringReplace( str, "%{race}", hero1->getClassName() );
                 statusBar.ShowMessage( str );
             }
         }
@@ -576,7 +703,7 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
             else {
                 std::string str = _( "Recruit %{name} the %{race}" );
                 StringReplace( str, "%{name}", hero2->GetName() );
-                StringReplace( str, "%{race}", Race::String( hero2->GetRace() ) );
+                StringReplace( str, "%{race}", hero2->getClassName() );
                 statusBar.ShowMessage( str );
             }
         }
@@ -609,6 +736,9 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
 
     while ( le.HandleEvents() ) {
         buttonExit.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonExit.area() ) );
+        if ( !hasCastle ) {
+            buildCastleButton.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buildCastleButton.area() ) );
+        }
 
         if ( le.MouseClickLeft( buttonExit.area() ) || Game::HotKeyCloseWindow() ) {
             break;
@@ -680,6 +810,9 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
             return ConstructionDialogResult::Build;
         }
         if ( le.isMouseCursorPosInArea( buildingStatue.GetArea() ) && buildingStatue.QueueEventProcessing( buttonExit ) ) {
+            if ( hasGildedStatue() ) {
+                return ConstructionDialogResult::GildStatue;
+            }
             dwellingTobuild = BUILD_STATUE;
             return ConstructionDialogResult::Build;
         }
@@ -711,14 +844,24 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
             dwellingTobuild = BUILD_MOAT;
             return ConstructionDialogResult::Build;
         }
-        if ( le.isMouseCursorPosInArea( buildingCaptain.GetArea() ) && buildingCaptain.QueueEventProcessing( buttonExit ) ) {
+        const bool castleButtonClicked = !hasCastle && buildCastleButton.isEnabled()
+                                         && ( le.MouseClickLeft( buildCastleButton.area() ) || HotKeyPressEvent( Game::HotKeyEvent::TOWN_CONSTRUCTION ) );
+        const bool castleButtonRightPressed = !hasCastle && le.isMouseRightButtonPressedInArea( buildCastleButton.area() );
+        if ( castleButtonClicked || castleButtonRightPressed ) {
+            const fheroes2::ButtonRestorer exitRestorer( buttonExit );
+            if ( buildingCaptain.DialogBuyBuilding( !castleButtonRightPressed ) ) {
+                dwellingTobuild = BUILD_CASTLE;
+                return ConstructionDialogResult::Build;
+            }
+        }
+        if ( hasCastle && le.isMouseCursorPosInArea( buildingCaptain.GetArea() ) && buildingCaptain.QueueEventProcessing( buttonExit ) ) {
             dwellingTobuild = BUILD_CAPTAIN;
             return ConstructionDialogResult::Build;
         }
-        if ( hero1 && le.MouseClickLeft( rectHero1 ) && recruitHeroDialog( hero1 ) ) {
+        if ( hasCastle && hero1 && le.MouseClickLeft( rectHero1 ) && recruitHeroDialog( hero1 ) ) {
             return ConstructionDialogResult::RecruitHero;
         }
-        if ( hero2 && le.MouseClickLeft( rectHero2 ) && recruitHeroDialog( hero2 ) ) {
+        if ( hasCastle && hero2 && le.MouseClickLeft( rectHero2 ) && recruitHeroDialog( hero2 ) ) {
             return ConstructionDialogResult::RecruitHero;
         }
 
@@ -746,17 +889,11 @@ Castle::ConstructionDialogResult Castle::_openConstructionDialog( uint32_t & dwe
         // Right click
         if ( hero1 && le.isMouseRightButtonPressedInArea( rectHero1 ) ) {
             LocalEvent::Get().reset();
-            hero1->OpenDialog( true, true, false, false, false, false, fheroes2::getLanguageFromAbbreviation( conf.getGameLanguage() ) );
-
-            // Use half fade if game resolution is not 640x480.
-            fheroes2::fadeInDisplay( restorer.rect(), !display.isDefaultSize() );
+            previewHeroDialog( hero1 );
         }
         else if ( hero2 && le.isMouseRightButtonPressedInArea( rectHero2 ) ) {
             LocalEvent::Get().reset();
-            hero2->OpenDialog( true, true, false, false, false, false, fheroes2::getLanguageFromAbbreviation( conf.getGameLanguage() ) );
-
-            // Use half fade if game resolution is not 640x480.
-            fheroes2::fadeInDisplay( restorer.rect(), !display.isDefaultSize() );
+            previewHeroDialog( hero2 );
         }
         else if ( le.isMouseRightButtonPressedInArea( buttonNextCastle.area() ) ) {
             fheroes2::showStandardTextMessage( _( "Show next town" ), _( "Click to show the next town." ), Dialog::ZERO );

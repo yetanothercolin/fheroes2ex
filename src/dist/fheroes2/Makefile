@@ -51,4 +51,4 @@ fheroes2.pot: $(SOURCES)
 include $(wildcard *.d)
 
 clean:
-	-rm -f *.d *.o fheroes2 fheroes2.*
+	-rm -f *.d *.o fheroes2 fheroes2.* fheroes2ex fheroes2ex.*

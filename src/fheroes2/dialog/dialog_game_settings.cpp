@@ -29,6 +29,9 @@
 #include "dialog_audio.h"
 #include "dialog_graphics_settings.h"
 #include "dialog_hotkeys.h"
+#include "dialog_ruleset.h"
+#include "ruleset_catalog.h"
+#include "ui_text.h"
 #include "dialog_language_selection.h"
 #include "game_hotkeys.h"
 #include "game_language.h"
@@ -81,11 +84,11 @@ namespace
     {
         fheroes2::Display & display = fheroes2::Display::instance();
 
-        fheroes2::StandardWindow background( 289, fheroes2::optionsStepY * 3 + 52, true, display );
+        fheroes2::StandardWindow background( 289, fheroes2::optionsStepY * 3 + 88, true, display );
 
         const fheroes2::Rect windowRoi = background.activeArea();
 
-        const Settings & conf = Settings::Get();
+        Settings & conf = Settings::Get();
         const bool isEvilInterface = conf.isEvilInterfaceEnabled();
 
         fheroes2::Button buttonOk;
@@ -115,6 +118,11 @@ namespace
 
         drawOptions();
 
+        const auto rulesets = fheroes2ex::discoverRulesets();
+        const fheroes2::Rect rulesetRoi( windowRoi.x + 12, windowRoi.y + fheroes2::optionsStepY * 3 + 22, windowRoi.width - 24, 24 );
+        fheroes2::Text( _( "Default ruleset:" ), fheroes2::FontType::smallWhite() ).draw( windowRoi.x, rulesetRoi.y - 16, windowRoi.width, display );
+        fheroes2ex::drawRulesetSelect( rulesetRoi, rulesets, conf.getDefaultRuleset() );
+
         display.render( background.totalArea() );
 
         bool isTextSupportModeEnabled = conf.isTextSupportModeEnabled();
@@ -125,6 +133,16 @@ namespace
 
             if ( le.MouseClickLeft( buttonOk.area() ) || Game::HotKeyCloseWindow() ) {
                 break;
+            }
+            if ( le.MouseClickLeft( rulesetRoi ) ) {
+                const auto selected = fheroes2ex::selectRuleset( rulesetRoi, rulesets, conf.getDefaultRuleset() );
+                if ( selected ) {
+                    conf.setDefaultRuleset( *selected );
+                    conf.Save( Settings::configFileName );
+                    fheroes2ex::drawRulesetSelect( rulesetRoi, rulesets, *selected );
+                    display.render( rulesetRoi );
+                }
+                continue;
             }
             if ( le.MouseClickLeft( windowLanguageRoi ) ) {
                 return SelectedWindow::Language;
@@ -148,7 +166,10 @@ namespace
                 return SelectedWindow::TextSupportMode;
             }
 
-            if ( le.isMouseRightButtonPressedInArea( windowLanguageRoi ) ) {
+            if ( le.isMouseRightButtonPressedInArea( rulesetRoi ) ) {
+                fheroes2::showStandardTextMessage( _( "Default ruleset" ), _( "Choose the rules used for new scenarios that do not prescribe their own ruleset." ), 0 );
+            }
+            else if ( le.isMouseRightButtonPressedInArea( windowLanguageRoi ) ) {
                 fheroes2::showStandardTextMessage( _( "Select Game Language" ), _( "Change the language of the game." ), 0 );
             }
             else if ( le.isMouseRightButtonPressedInArea( windowGraphicsRoi ) ) {
@@ -180,6 +201,8 @@ namespace
 
                 emptyDialogRestorer.restore();
                 drawOptions();
+                fheroes2ex::drawRulesetSelect( rulesetRoi, rulesets, conf.getDefaultRuleset() );
+                fheroes2::Text( _( "Default ruleset:" ), fheroes2::FontType::smallWhite() ).draw( windowRoi.x, rulesetRoi.y - 16, windowRoi.width, display );
 
                 display.render( emptyDialogRestorer.rect() );
             }

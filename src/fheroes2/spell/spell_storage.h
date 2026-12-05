@@ -36,7 +36,7 @@ public:
     SpellStorage GetSpells( const int level = -1 ) const;
     void Append( const SpellStorage & storage );
     void Append( const Spell & spell );
-    void Append( const BagArtifacts & bag );
+    void Append( const BagArtifacts & );
     bool removeSpell( const Spell & spell );
     bool isPresentSpell( const Spell & spell ) const;
     std::string String() const;

@@ -31,6 +31,10 @@ class IStreamBase;
 class OStreamBase;
 
 class HeroBase;
+namespace fheroes2ex
+{
+    class ScenarioRules;
+}
 
 class Spell
 {
@@ -112,12 +116,39 @@ public:
         RANDOM4,
         RANDOM5,
 
-        // This spell is exclusively a built-in monster spell and should not be added to the spell book.
+        // Native Medusa effect; hero learning is opt-in through rulesets.
         PETRIFY,
+        SUMMONGENIES,
+        MASSSTONESKIN,
+        MASSBLOODLUST,
+        SCRY,
+        CLAIRVOYANCE,
+        SUMMONELEMENTALS,
+        SETGUARDIAN,
+        RESISTELEMENTS,
+        RESISTFIRE,
+        RESISTWATER,
+        RESISTAIR,
+        RESISTEARTH,
+        IMPLOSION,
+        DISJUNCTION,
+        SUMMONGENIE,
+        REGENERATION,
+        DOOM,
+        MASSRESISTELEMENTS,
+        MASSRESISTFIRE,
+        MASSRESISTWATER,
+        MASSRESISTAIR,
+        MASSRESISTEARTH,
+        PHANTOMARCHER,
+        PHANTOMARCHERS,
+        BANISH,
 
         // IMPORTANT! Put all new spells above this line.
         SPELL_COUNT
     };
+
+    static constexpr uint32_t banishmentDuration = 3;
 
     Spell( const int32_t spellId = NONE )
         : id( ( spellId < 0 || spellId >= SPELL_COUNT ) ? NONE : spellId )
@@ -149,6 +180,32 @@ public:
     {
         return id;
     }
+
+    bool isSpellGroup() const
+    {
+        return id == SUMMONELEMENTALS || id == SETGUARDIAN || id == RESISTELEMENTS || id == MASSRESISTELEMENTS;
+    }
+
+    // Elemental variants share a single learning opportunity when their group is enabled.
+    Spell learningSpell() const;
+    Spell learningSpell( const fheroes2ex::ScenarioRules & rules ) const;
+    std::vector<Spell> variants() const;
+
+    bool isElementalResistance() const
+    {
+        return id >= RESISTFIRE && id <= RESISTEARTH;
+    }
+    bool isMassElementalResistance() const
+    {
+        return id >= MASSRESISTFIRE && id <= MASSRESISTEARTH;
+    }
+
+    bool isPhantomSummon() const
+    {
+        return id == PHANTOMARCHER || id == PHANTOMARCHERS;
+    }
+
+    Spell resistanceSpell() const;
 
     const char * GetName() const;
     const char * GetDescription() const;
@@ -211,6 +268,7 @@ public:
     }
 
     bool isMindInfluence() const;
+    bool isDisabling() const;
     bool isUndeadOnly() const;
     bool isAliveOnly() const;
     bool isSummon() const;
@@ -241,27 +299,36 @@ public:
         case LIGHTNINGBOLT:
         case CHAINLIGHTNING:
         case ELEMENTALSTORM:
+        case IMPLOSION:
             return true;
         default:
             return false;
         }
     }
 
-    bool isBuiltinOnly() const
-    {
-        return id == PETRIFY;
-    }
+    bool isBuiltinOnly() const;
 
     bool isGuardianType() const;
 
     // Returns the index of the spell sprite in SPELLS.ICN
     uint32_t IndexSprite() const;
 
-    static Spell getRandomSpell( const int level );
+    // Random generation sources; explicit map assignments and fixed artifact grants bypass these lists.
+    enum class Source
+    {
+        Artifact = 1,
+        CastleGuild = 2,
+        AdventureGuild = 4,
+        Pyramid = 8,
+        Ordinary = CastleGuild // Older callers refer to the castle/ordinary learning pool.
+    };
+    static Spell getRandomSpell( const int level, Source source = Source::Artifact );
 
     // Returns the IDs of all spells of a given level that are suitable for the spell book (i.e. no placeholders or exclusive
     // built-in spells for monsters are returned). If 'spellLevel' is less than 1, suitable spells of all levels are returned.
-    static std::vector<int32_t> getAllSpellIdsSuitableForSpellBook( const int spellLevel = -1, const std::set<int32_t> & spellsToExclude = {} );
+    // Editor selections include all real spells and individual variants, regardless of active rules or artifact-only restrictions.
+    static std::vector<int32_t> getAllSpellIdsSuitableForSpellBook( const int spellLevel = -1, const std::set<int32_t> & spellsToExclude = {},
+                                                                  const bool forEditor = false );
 
     static int32_t CalculateDimensionDoorDistance();
 

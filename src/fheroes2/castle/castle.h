@@ -56,6 +56,7 @@ struct Funds;
 
 namespace fheroes2
 {
+    class BuildingTrade;
     class RandomMonsterAnimation;
     class Image;
 }
@@ -132,7 +133,8 @@ public:
     {
         UNUSED_ALLOW_CASTLE_CONSTRUCTION = ( 1 << 1 ),
         CUSTOM_ARMY = ( 1 << 2 ),
-        ALLOW_TO_BUILD_TODAY = ( 1 << 3 )
+        ALLOW_TO_BUILD_TODAY = ( 1 << 3 ),
+        GILDED_STATUE_BUILT = ( 1 << 4 ) // Serialized with town modes. The native building mask uses all 32 bits.
     };
 
     enum class CastleDialogReturnValue : int
@@ -145,6 +147,8 @@ public:
         PreviousConstructionWindow, // Open construction dialog of the previous castle.
         NextMageGuildWindow, // Open Mage Guild dialog of the next castle.
         PreviousMageGuildWindow, // Open Mage Guild dialog of the previous castle.
+        NextWellWindow, // Open population dialog of the next town.
+        PreviousWellWindow, // Open population dialog of the previous town.
     };
 
     Castle() = default;
@@ -196,6 +200,10 @@ public:
     uint32_t CountBuildings() const;
 
     Heroes * RecruitHero( Heroes * hero );
+    bool CanRerollHero( const Heroes * hero, std::string * message = nullptr ) const;
+    bool RerollHero( Heroes * hero );
+    static std::string GetRerollHeroHelp();
+    bool ConfirmRerollHero( const Heroes * hero ) const;
     Heroes * GetHero() const;
 
     int GetRace() const
@@ -270,7 +278,7 @@ public:
     uint32_t GetActualDwelling( const uint32_t buildId ) const;
 
     // Returns true in case of successful recruitment.
-    bool RecruitMonster( const Troop & troop, bool showDialog = true );
+    bool RecruitMonster( const Troop & troop, bool showDialog = true, const fheroes2::BuildingTrade * trade = nullptr );
 
     uint32_t getRecruitLimit( const Monster & monster, const Funds & budget ) const;
 
@@ -291,7 +299,8 @@ public:
     // Draw image castle to position.
     void DrawImageCastle( const fheroes2::Point & pt ) const;
 
-    CastleDialogReturnValue OpenDialog( const bool openConstructionWindow, const bool openMageGuildWindow, const bool fade, const bool renderBackgroundDialog );
+    CastleDialogReturnValue OpenDialog( const bool openConstructionWindow, const bool openMageGuildWindow, const bool fade, const bool renderBackgroundDialog,
+                                      const bool openWellWindow = false );
 
     int GetAttackModificator( const std::string * /* unused */ ) const
     {
@@ -323,24 +332,32 @@ public:
         return ( _constructedBuildings & buildingType ) != 0;
     }
 
-    bool BuyBuilding( const uint32_t buildingType );
+    bool hasGildedStatue() const
+    {
+        return isBuild( BUILD_STATUE ) && Modes( GILDED_STATUE_BUILT );
+    }
 
-    BuildingStatus CheckBuyBuilding( const uint32_t build ) const;
+    bool BuyBuilding( uint32_t buildingType, bool gildedStatue = false );
+    bool BuyBuildingWithTrade( uint32_t buildingType, const fheroes2::BuildingTrade & trade, bool gildedStatue = false );
+    Funds getBuildingPurchaseCost( uint32_t buildingType, bool gildedStatue = false ) const;
+    static uint32_t getGildedStatueRequirements( int race );
+
+    BuildingStatus CheckBuyBuilding( uint32_t build, bool gildedStatue = false ) const;
     static BuildingStatus GetAllBuildingStatus( const Castle & castle );
 
     bool AllowBuyBoat( const bool checkPayment ) const;
-    bool BuyBoat() const;
+    bool BuyBoat( const fheroes2::BuildingTrade * trade = nullptr ) const;
 
     void Scout() const;
 
     std::string GetStringBuilding( const uint32_t buildingType ) const
     {
-        return GetStringBuilding( buildingType, _race );
+        return GetStringBuilding( buildingType, _race, buildingType == BUILD_STATUE && hasGildedStatue() );
     }
 
-    std::string GetDescriptionBuilding( const uint32_t buildingType ) const;
+    std::string GetDescriptionBuilding( uint32_t buildingType, bool previewGildedStatue = false ) const;
 
-    static const char * GetStringBuilding( const uint32_t buildingType, const int race );
+    static const char * GetStringBuilding( uint32_t buildingType, int race, bool gildedStatue = false );
 
     // Get building ICN ID for given race and building type.
     static int GetICNBuilding( const uint32_t buildingType, const int race );
@@ -369,10 +386,11 @@ public:
 
     std::string String() const;
 
-    int DialogBuyHero( const Heroes * hero ) const;
-    int DialogBuyCastle( const bool hasButtons = true ) const;
+    enum class HeroRecruitAction { Cancel, Recruit, Reroll };
+    HeroRecruitAction DialogBuyHero( const Heroes * hero ) const;
+    int DialogBuyCastle( const bool hasButtons = true );
 
-    Troops getAvailableArmy( Funds potentialBudget ) const;
+    Troops getAvailableArmy( Funds potentialBudget, bool includeDefenseOnlyRecruitment = true ) const;
 
     bool isBuildingDisabled( const uint32_t buildingType ) const
     {
@@ -390,6 +408,7 @@ private:
         NextConstructionWindow, // Open construction dialog for the next castle.
         PrevConstructionWindow, // Open construction dialog for the previous castle.
         Build, // Build something.
+        GildStatue,
         RecruitHero // Recruit a hero.
     };
 
@@ -410,7 +429,7 @@ private:
     ConstructionDialogResult _openConstructionDialog( uint32_t & dwellingTobuild );
 
     void _openTavern() const;
-    void _openWell();
+    CastleDialogReturnValue _openWell();
     MageGuildDialogResult _openMageGuild( const Heroes * hero ) const;
     void _joinRNDArmy();
     void _postLoad();

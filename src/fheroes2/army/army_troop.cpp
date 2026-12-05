@@ -26,21 +26,54 @@
 #include <cassert>
 
 #include "army.h"
+#include "building_trade.h"
+#include "castle.h"
 #include "color.h"
+#include "heroes.h"
 #include "heroes_base.h"
+#include "kingdom.h"
+#include "maps_tiles.h"
+#include "monster_info.h"
 #include "resource.h"
+#include "scenario_rules.h"
 #include "serialize.h"
+#include "skill.h"
 #include "speed.h"
+#include "world.h"
 
 bool Troop::isMonster( const int mons ) const
 {
     return GetID() == mons;
 }
 
+bool ArmyTroop::UpgradeWithTrade( const fheroes2::BuildingTrade & trade )
+{
+    const Castle * castle = _army == nullptr ? nullptr : _army->inCastle();
+    if ( !isValid() || !isAllowUpgrade() || castle == nullptr || castle->GetRace() != GetRace()
+         || !castle->isBuild( GetUpgrade().GetDwelling() ) ) {
+        return false;
+    }
+    auto & kingdom = world.GetKingdom( GetColor() );
+    if ( !trade.complete() || !( trade.initialFunds() == kingdom.GetFunds() ) || !( trade.cost() == GetTotalUpgradeCost() )
+         || trade.markets() != fheroes2::getMarketplaceCount( kingdom ) ) {
+        return false;
+    }
+    const Funds after = trade.finalFunds();
+    if ( !( after >= Funds() ) ) {
+        return false;
+    }
+    // No event processing between validating the quote, paying, and upgrading.
+    kingdom.OddFundsResource( kingdom.GetFunds() );
+    kingdom.AddFundsResource( after );
+    Upgrade();
+    return true;
+}
+
 void Troop::Set( const Troop & troop )
 {
-    SetMonster( troop.GetMonster() );
-    SetCount( troop.GetCount() );
+    id = troop.GetID();
+    _count = troop.GetCount();
+    onTroopChanged();
 }
 
 void Troop::Set( const Monster & mons, const uint32_t count )
@@ -51,6 +84,7 @@ void Troop::Set( const Monster & mons, const uint32_t count )
 void Troop::SetMonster( const Monster & mons )
 {
     id = mons.GetID();
+    onTroopChanged();
 }
 
 const char * Troop::GetName() const
@@ -155,14 +189,23 @@ uint32_t Troop::GetAffectedDuration( uint32_t /* unused */ ) const
     return 0;
 }
 
+bool ArmyTroop::isUndead() const
+{
+    return Monster::isUndead() || ( _army && _army->GetCommander() && _army->GetCommander()->hasArtifact( Artifact::BLACK_COWL ) );
+}
+
 uint32_t ArmyTroop::GetAttack() const
 {
-    return Troop::GetAttack() + ( _army && _army->GetCommander() ? _army->GetCommander()->GetAttack() : 0 );
+    const auto * hero = _army ? _army->GetCommander() : nullptr;
+    const auto * profile = hero ? hero->getHeroClass() : nullptr;
+    return Troop::GetAttack() + ( hero ? hero->GetAttack() : 0 ) + ( profile ? profile->armyBonus( *this ).attack : 0 );
 }
 
 uint32_t ArmyTroop::GetDefense() const
 {
-    return Troop::GetDefense() + ( _army && _army->GetCommander() ? _army->GetCommander()->GetDefense() : 0 );
+    const auto * hero = _army ? _army->GetCommander() : nullptr;
+    const auto * profile = hero ? hero->getHeroClass() : nullptr;
+    return Troop::GetDefense() + ( hero ? hero->GetDefense() : 0 ) + ( profile ? profile->armyBonus( *this ).defense : 0 );
 }
 
 PlayerColor ArmyTroop::GetColor() const
@@ -172,12 +215,20 @@ PlayerColor ArmyTroop::GetColor() const
 
 int ArmyTroop::GetMorale() const
 {
-    return _army && isAffectedByMorale() ? _army->GetMorale() : Troop::GetMorale();
+    int result = _army && isAffectedByMorale() ? _army->GetMorale() : Troop::GetMorale();
+    if ( isAffectedByMorale() ) {
+        for ( const auto & ability : fheroes2::getMonsterData( GetID() ).battleStats.abilities )
+            if ( ability.type == fheroes2::MonsterAbilityType::MINIMUM_MORALE ) result = std::max( result, static_cast<int>( ability.value ) );
+    }
+    return result;
 }
 
 int ArmyTroop::GetLuck() const
 {
-    return _army ? _army->GetLuck() : Troop::GetLuck();
+    int result = _army ? _army->GetLuck() : Troop::GetLuck();
+    for ( const auto & ability : fheroes2::getMonsterData( GetID() ).battleStats.abilities )
+        if ( ability.type == fheroes2::MonsterAbilityType::MINIMUM_LUCK ) result = std::max( result, static_cast<int>( ability.value ) );
+    return result;
 }
 
 std::string ArmyTroop::GetAttackString() const
@@ -216,4 +267,23 @@ OStreamBase & operator<<( OStreamBase & stream, const Troop & troop )
 IStreamBase & operator>>( IStreamBase & stream, Troop & troop )
 {
     return stream >> troop.id >> troop._count;
+}
+
+void ArmyTroop::onTroopChanged()
+{
+    if ( !_army || isBattle() || !fheroes2ex::ScenarioRules::get().hasAdventureSkillBonuses() ) {
+        return;
+    }
+    const auto * hero = dynamic_cast<const Heroes *>( _army->GetCommander() );
+    if ( !hero || hero->GetColor() == PlayerColor::NONE || !hero->isActive() || hero->GetIndex() < 0
+         || static_cast<size_t>( hero->GetIndex() ) >= world.getSize() || world.getTile( hero->GetIndex() ).getHero() != hero ) return;
+    // Only actual adventure-map heroes reveal terrain. Deserialization writes fields directly.
+    if ( hero->getEffectiveSecondarySkillLevel( Skill::Secondary::SCOUTING ) > hero->GetLevelSkill( Skill::Secondary::SCOUTING ) ) {
+        hero->Scout( hero->GetIndex() );
+        if ( hero->isControlHuman() ) {
+            hero->ScoutRadar();
+        }
+    }
+    // Pathfinding cache keys include the effective level; rebuild an already selected route as well.
+    const_cast<Heroes *>( hero )->calculatePath( -1 );
 }

@@ -30,7 +30,7 @@
 # FHEROES2_MACOS_APP_BUNDLE: create a Mac app bundle (only valid when building on macOS)
 # FHEROES2_DATA: set the built-in path to the fheroes2 data directory (e.g. /usr/share/fheroes2)
 
-PROJECT_NAME := fheroes2
+PROJECT_NAME := fheroes2ex
 PROJECT_VERSION := $(file < version.txt)
 
 .PHONY: all clean
@@ -39,29 +39,31 @@ all:
 	$(MAKE) -C src/dist
 	$(MAKE) -C files/lang
 ifdef FHEROES2_MACOS_APP_BUNDLE
-	mkdir -p fheroes2.app/Contents/MacOS
-	mkdir -p fheroes2.app/Contents/Resources/h2d
-	mkdir -p fheroes2.app/Contents/Resources/maps
-	mkdir -p fheroes2.app/Contents/Resources/translations
-	cp files/data/*.h2d fheroes2.app/Contents/Resources/h2d
-	cp LICENSE fheroes2.app/Contents/MacOS
-	cp LICENSE-ART fheroes2.app/Contents/MacOS
-	cp files/lang/*.mo fheroes2.app/Contents/Resources/translations
-	cp maps/*.fh2m fheroes2.app/Contents/Resources/maps
-	cp src/dist/fheroes2/fheroes2 fheroes2.app/Contents/MacOS
-	cp src/resources/fheroes2.icns fheroes2.app/Contents/Resources
+	mkdir -p fheroes2ex.app/Contents/MacOS
+	mkdir -p fheroes2ex.app/Contents/Resources/h2d
+	mkdir -p fheroes2ex.app/Contents/Resources/rulesets
+	cp -R rulesets/. fheroes2ex.app/Contents/Resources/rulesets
+	mkdir -p fheroes2ex.app/Contents/Resources/maps
+	mkdir -p fheroes2ex.app/Contents/Resources/translations
+	cp files/data/*.h2d fheroes2ex.app/Contents/Resources/h2d
+	cp LICENSE fheroes2ex.app/Contents/MacOS
+	cp LICENSE-ART fheroes2ex.app/Contents/MacOS
+	cp files/lang/*.mo fheroes2ex.app/Contents/Resources/translations
+	cp maps/*.fh2m fheroes2ex.app/Contents/Resources/maps
+	cp src/dist/fheroes2/fheroes2ex fheroes2ex.app/Contents/MacOS
+	cp src/resources/fheroes2.icns fheroes2ex.app/Contents/Resources
 	sed -e "s/\$${MACOSX_BUNDLE_BUNDLE_NAME}/$(PROJECT_NAME)/" \
 	    -e "s/\$${MACOSX_BUNDLE_BUNDLE_VERSION}/$(PROJECT_VERSION)/" \
-	    -e "s/\$${MACOSX_BUNDLE_EXECUTABLE_NAME}/fheroes2/" \
+	    -e "s/\$${MACOSX_BUNDLE_EXECUTABLE_NAME}/fheroes2ex/" \
 	    -e "s/\$${MACOSX_BUNDLE_GUI_IDENTIFIER}/org.fheroes2.$(PROJECT_NAME)/" \
 	    -e "s/\$${MACOSX_BUNDLE_ICON_FILE}/fheroes2.icns/" \
-	    -e "s/\$${MACOSX_BUNDLE_SHORT_VERSION_STRING}/$(PROJECT_VERSION)/" src/resources/Info.plist.in > fheroes2.app/Contents/Info.plist
-	dylibbundler -od -b -x fheroes2.app/Contents/MacOS/fheroes2 -d fheroes2.app/Contents/libs
+	    -e "s/\$${MACOSX_BUNDLE_SHORT_VERSION_STRING}/$(PROJECT_VERSION)/" src/resources/Info.plist.in > fheroes2ex.app/Contents/Info.plist
+	dylibbundler -od -b -x fheroes2ex.app/Contents/MacOS/fheroes2ex -d fheroes2ex.app/Contents/libs
 else
-	cp src/dist/fheroes2/fheroes2 .
+	cp src/dist/fheroes2/fheroes2ex .
 endif
 
 clean:
 	$(MAKE) -C src/dist clean
 	$(MAKE) -C files/lang clean
-	-rm -rf fheroes2 fheroes2.app
+	-rm -rf fheroes2ex fheroes2ex.app

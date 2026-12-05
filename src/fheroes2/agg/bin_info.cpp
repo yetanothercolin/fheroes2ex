@@ -524,6 +524,15 @@ namespace Bin_Info
 
     MonsterAnimInfo GetMonsterInfo( const uint32_t monsterID )
     {
-        return _infoCache.getAnimInfo( monsterID );
+        auto info = _infoCache.getAnimInfo( monsterID );
+        if ( monsterID == Monster::GIANT && fheroes2::getMonsterData( monsterID ).battleStats.shots > 0 && info.isValid() ) {
+            info.projectileAngles = _infoCache.getAnimInfo( Monster::TITAN ).projectileAngles;
+            // Giants have no shooting sprites. Launch the bolt with their own attack motion, keeping every frame within TITANBLU.ICN.
+            for ( int direction = 0; direction < 3; ++direction ) {
+                info.animationFrames[MonsterAnimInfo::SHOOT1 + direction * 2] = info.animationFrames[MonsterAnimInfo::ATTACK1 + direction * 4];
+                info.animationFrames[MonsterAnimInfo::SHOOT1_END + direction * 2] = info.animationFrames[MonsterAnimInfo::ATTACK1_END + direction * 4];
+            }
+        }
+        return info;
     }
 }

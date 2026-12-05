@@ -3,32 +3,17 @@ description: New feature, request or improvement
 labels: [ improvement ]
 
 body:
-- type: markdown
-  attributes:
-    value: >
-      ## Please note
-
-      The current project improvement policy is mainly focused on making
-      the gameplay more user-friendly and easier to interact with, while
-      keeping the spirit of the original game intact. Make sure the feature
-      you are about to request will be the most useful for the majority of
-      users. We do not accept feature requests related to the overall game
-      balance (such as creating new monsters or castles) or various
-      "improvements" to the appearance of existing game monsters or objects.
 - type: checkboxes
   attributes:
     label: Preliminary checks
     options:
-    - label: I've checked that there aren't [**other open issues**](https://github.com/ihhub/fheroes2/issues?q=is%3Aissue) on the same topic.
+    - label: I've checked the [fork's open issues](https://github.com/yetanothercolin/fheroes2ex/issues) for this suggestion.
       required: true
 - type: textarea
   attributes:
-    label: Describe the problem requiring a solution
+    label: What would you like to change?
     placeholder: >
-      Provide a clear and concise description of what the problem is.
-      For example: "I'm always frustrated when ...". If possible, provide
-      screenshots to illustrate the topic. You can add them by dragging
-      and dropping the image file to this section.
+      Describe the behavior and the ruleset it affects.
   validations:
     required: true
 - type: textarea

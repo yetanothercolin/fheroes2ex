@@ -22,6 +22,7 @@
  ***************************************************************************/
 
 #include "heroes.h"
+#include "ai_common.h"
 
 #include <algorithm>
 #include <array>
@@ -69,6 +70,7 @@
 #include "rand.h"
 #include "resource.h"
 #include "save_format_version.h"
+#include "scenario_rules.h"
 #include "serialize.h"
 #include "settings.h"
 #include "speed.h"
@@ -251,6 +253,11 @@ Heroes::Heroes( const int heroId, const int race )
     , _portrait( heroId )
     , _race( race )
 {
+    if ( const auto * profile = getHeroClass() ) {
+        SpellBookDeactivate();
+        HeroBase::LoadDefaults( HeroBase::HEROES, _race, profile );
+        _secondarySkills = Skill::SecSkills( _race, profile );
+    }
     _army.Reset( true );
 
     // Add to debug hero a lot of stuff.
@@ -444,10 +451,10 @@ void Heroes::LoadFromMP2( const int32_t mapIndex, const PlayerColor colorType, c
     SpellBookDeactivate();
 
     // Reset primary skills and initial spell to defaults
-    HeroBase::LoadDefaults( HeroBase::HEROES, _race );
+    HeroBase::LoadDefaults( HeroBase::HEROES, _race, getHeroClass() );
 
     // Reset secondary skills to defaults
-    _secondarySkills = Skill::SecSkills( _race );
+    _secondarySkills = Skill::SecSkills( _race, getHeroClass() );
 
     // Reset the army to default
     _army.Reset( true );
@@ -613,7 +620,8 @@ void Heroes::applyHeroMetadata( const Maps::Map_Format::HeroMetadata & heroMetad
 
     if ( !isEditor ) {
         // Reset primary skills and initial spell to defaults.
-        HeroBase::LoadDefaults( HeroBase::HEROES, _race );
+        SpellBookDeactivate();
+        HeroBase::LoadDefaults( HeroBase::HEROES, _race, getHeroClass() );
     }
 
     if ( !Maps::loadHeroArmy( _army, heroMetadata ) && !isEditor ) {
@@ -680,12 +688,13 @@ void Heroes::applyHeroMetadata( const Maps::Map_Format::HeroMetadata & heroMetad
         _secondarySkills = {};
 
         for ( size_t i = 0; i < heroMetadata.secondarySkill.size(); ++i ) {
-            _secondarySkills.AddSkill( Skill::Secondary{ heroMetadata.secondarySkill[i], heroMetadata.secondarySkillLevel[i] } );
+            const Skill::Secondary skill{ heroMetadata.secondarySkill[i], heroMetadata.secondarySkillLevel[i] };
+            LearnSkill( skill );
         }
     }
     else if ( !isEditor ) {
         // Reset secondary skills to defaults
-        _secondarySkills = Skill::SecSkills( _race );
+        _secondarySkills = Skill::SecSkills( _race, getHeroClass() );
     }
 
     // For Editor we need to fill all the rest of the 8 skills with the empty ones.
@@ -830,6 +839,24 @@ Maps::Map_Format::HeroMetadata Heroes::getHeroMetadata() const
     return heroMetadata;
 }
 
+void Heroes::resetClassDefaults()
+{
+    const auto * profile = getHeroClass();
+    SpellBookDeactivate();
+    HeroBase::LoadDefaults( HeroBase::HEROES, _race, profile );
+    _secondarySkills = Skill::SecSkills( _race, profile );
+    // Campaign heroes are created with experience. Rebuild their level gains using the selected class.
+    const uint32_t experience = _experience;
+    _experience = 0;
+    IncreaseExperience( experience, true );
+    SetSpellPoints( GetMaxSpellPoints() );
+}
+
+const fheroes2ex::HeroClass * Heroes::getHeroClass() const
+{
+    return fheroes2ex::ScenarioRules::get().heroClass( _id, _race );
+}
+
 int Heroes::GetRace() const
 {
     return _race;
@@ -897,7 +924,7 @@ double Heroes::getMeetingValue( const Heroes & receivingHero ) const
     }
 
     // TODO: leaving only one monster in an army is very risky. Add logic to find out which part of the army would be useful to get.
-    return receivingHero._army.getReinforcementValue( _army ) + artifactValue * SKILL_VALUE;
+    return AI::heroArmyTransferValue( *this, receivingHero ) + artifactValue * SKILL_VALUE;
 }
 
 int Heroes::GetAttack() const
@@ -971,63 +998,33 @@ uint32_t Heroes::GetMaxSpellPoints() const
 
 uint32_t Heroes::GetMaxMovePoints( const bool onWater ) const
 {
-    uint32_t result = 0;
-
-    if ( onWater ) {
-        // Initial mobility on water does not depend on the composition of the army
-        result = 1500;
-
-        // Influence of Navigation skill
-        result = _updateMovementPoints( result, Skill::Secondary::NAVIGATION );
-
-        // Artifact bonuses
-        result += GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::SEA_MOBILITY );
-
-        // Bonuses from captured lighthouses
-        result += 500 * world.CountCapturedObject( MP2::OBJ_LIGHTHOUSE, GetColor() );
-    }
-    else {
-        // Initial mobility on land depends on the speed of the slowest army unit
-        const Troop * troop = _army.GetSlowestTroop();
-        if ( troop ) {
-            switch ( troop->GetSpeed() ) {
-            case Speed::VERYSLOW:
-                result = 1000;
-                break;
-            case Speed::SLOW:
-                result = 1100;
-                break;
-            case Speed::AVERAGE:
-                result = 1200;
-                break;
-            case Speed::FAST:
-                result = 1300;
-                break;
-            case Speed::VERYFAST:
-                result = 1400;
-                break;
-            case Speed::ULTRAFAST:
-                result = 1500;
-                break;
-            default:
-                assert( 0 );
-                break;
-            }
-        }
-
-        // Influence of Logistics skill
-        result = _updateMovementPoints( result, Skill::Secondary::LOGISTICS );
-
-        // Artifact bonuses
-        result += GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::LAND_MOBILITY );
-
-        // Bonuses from visited objects
-        if ( isObjectTypeVisited( MP2::OBJ_STABLES ) ) {
-            result += GameStatic::getMovementPointBonus( MP2::OBJ_STABLES );
-        }
+    if ( !onWater ) {
+        const Troop * slowestTroop = _army.GetSlowestTroop();
+        return getMaxLandMovePoints( slowestTroop ? slowestTroop->GetSpeed() : static_cast<uint32_t>( Speed::STANDING ) );
     }
 
-    return result;
+    // Navigation, artifacts and lighthouses modify the base allowance at sea.
+    uint32_t result = _updateMovementPoints( 1500, Skill::Secondary::NAVIGATION );
+    result += GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::SEA_MOBILITY );
+    result += 500 * world.CountCapturedObject( MP2::OBJ_LIGHTHOUSE, GetColor() );
+
+    return static_cast<uint32_t>( static_cast<uint64_t>( result ) * fheroes2ex::ScenarioRules::get().movementPercent( world.w() ) / 100 );
+}
+
+uint32_t Heroes::getMaxLandMovePoints( uint32_t slowestArmySpeed ) const
+{
+    if ( slowestArmySpeed != Speed::STANDING && hasArtifact( Artifact::WINGED_SANDALS ) ) {
+        slowestArmySpeed = std::max<uint32_t>( slowestArmySpeed, Speed::VERYFAST );
+    }
+
+    const auto & rules = fheroes2ex::ScenarioRules::get();
+    uint32_t result = _updateMovementPoints( rules.armySpeedMovementPoints( slowestArmySpeed ), Skill::Secondary::LOGISTICS );
+    result += GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::LAND_MOBILITY );
+    if ( isObjectTypeVisited( MP2::OBJ_STABLES ) ) {
+        result += GameStatic::getMovementPointBonus( MP2::OBJ_STABLES );
+    }
+
+    return static_cast<uint32_t>( static_cast<uint64_t>( result ) * rules.movementPercent( world.w() ) / 100 );
 }
 
 int Heroes::GetMorale() const
@@ -1164,6 +1161,7 @@ bool Heroes::Recruit( const Castle & castle )
 
 void Heroes::ActionNewDay()
 {
+    _dimensionDoorsUsed = 0;
     _movePoints = GetMaxMovePoints();
 
     if ( world.CountDay() > 1 ) {
@@ -1172,7 +1170,7 @@ void Heroes::ActionNewDay()
 
     _visitedObjects.remove_if( Visit::isDayLife );
 
-    ResetModes( SAVEMP );
+    ResetModes( SAVEMP | CLAIRVOYANCE );
 }
 
 void Heroes::ActionNewWeek()
@@ -1658,7 +1656,7 @@ bool Heroes::isMoveEnabled() const
 bool Heroes::CanMove() const
 {
     const Maps::Tile & tile = world.getTile( GetIndex() );
-    return _movePoints >= ( tile.isRoad() ? Maps::Ground::roadPenalty : Maps::Ground::GetPenalty( tile, GetLevelSkill( Skill::Secondary::PATHFINDING ) ) );
+    return _movePoints >= ( tile.isRoad() ? Maps::Ground::roadPenalty : Maps::Ground::GetPenalty( tile, getEffectiveSecondarySkillLevel( Skill::Secondary::PATHFINDING ) ) );
 }
 
 void Heroes::SetMove( const bool enable )
@@ -1721,11 +1719,14 @@ void Heroes::SetShipMaster( const bool isShipMaster )
 
 bool Heroes::HasSecondarySkill( const int skill ) const
 {
-    return Skill::Level::NONE != _secondarySkills.GetLevel( skill );
+    return GetLevelSkill( skill ) != Skill::Level::NONE;
 }
 
 uint32_t Heroes::GetSecondarySkillValue( const int skill ) const
 {
+    if ( getArtifactSecondarySkillLevel( skill ) > GetLevelSkill( skill ) ) {
+        return Skill::Secondary( skill, getArtifactSecondarySkillLevel( skill ) ).GetValue();
+    }
     return _secondarySkills.GetValue( skill );
 }
 
@@ -1765,10 +1766,46 @@ void Heroes::Scout( const int tileIndex ) const
     }
 }
 
+int Heroes::getEffectiveSecondarySkillLevel( const int skill ) const
+{
+    uint32_t bonus = 0;
+    for ( size_t index = 0; index < _army.Size(); ++index ) {
+        const Troop * troop = _army.GetTroop( index );
+        if ( !troop->isValid() ) {
+            continue;
+        }
+        const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( troop->GetID() );
+        if ( !patch ) {
+            continue;
+        }
+        const auto it = patch->adventureSkillBonus.find( skill );
+        if ( it != patch->adventureSkillBonus.end() ) {
+            bonus = std::max( bonus, it->second );
+        }
+    }
+    return std::max( static_cast<uint32_t>( getArtifactSecondarySkillLevel( skill ) ),
+                     std::min( static_cast<uint32_t>( GetLevelSkill( skill ) ) + bonus, static_cast<uint32_t>( Skill::Level::EXPERT ) ) );
+}
+
 int32_t Heroes::GetScoutingDistance() const
 {
     return GetBagArtifacts().getTotalArtifactEffectValue( fheroes2::ArtifactBonusType::AREA_REVEAL_DISTANCE )
-           + GameStatic::getFogDiscoveryDistance( GameStatic::FogDiscoveryType::HEROES ) + static_cast<int32_t>( GetSecondarySkillValue( Skill::Secondary::SCOUTING ) );
+           + GameStatic::getFogDiscoveryDistance( GameStatic::FogDiscoveryType::HEROES ) + static_cast<int32_t>( Skill::Secondary( Skill::Secondary::SCOUTING, getEffectiveSecondarySkillLevel( Skill::Secondary::SCOUTING ) ).GetValue() )
+           + ( hasClairvoyance() ? 1 : 0 );
+}
+
+bool Heroes::hasClairvoyance() const
+{
+    return Modes( CLAIRVOYANCE )
+           || ( fheroes2ex::ScenarioRules::get().isSpellEnabled( Spell::CLAIRVOYANCE )
+                && GetBagArtifacts().isArtifactBonusPresent( fheroes2::ArtifactBonusType::VIEW_MONSTER_INFORMATION ) );
+}
+
+void Heroes::applyClairvoyance()
+{
+    SetModes( CLAIRVOYANCE );
+    Scout( GetIndex() );
+    GetKingdom().addMonstersUnderVisionSpell( Maps::getVisibleMonstersAroundHero( *this ) );
 }
 
 fheroes2::Rect Heroes::GetScoutRoi() const
@@ -1781,7 +1818,7 @@ fheroes2::Rect Heroes::GetScoutRoi() const
 
 uint32_t Heroes::_updateMovementPoints( const uint32_t movePoints, const int skill ) const
 {
-    const int level = GetLevelSkill( skill );
+    const int level = getEffectiveSecondarySkillLevel( skill );
     if ( level == Skill::Level::NONE ) {
         return movePoints;
     }
@@ -1850,7 +1887,7 @@ void Heroes::_levelUp( const bool skipSecondary, const bool autoselect, const bo
     const HeroSeedsForLevelUp seeds = _getSeedsForLevelUp();
 
     // level up primary skill
-    const int primarySkill = Skill::Primary::LevelUp( _race, GetLevel(), seeds.seedPrimarySkill );
+    const int primarySkill = Skill::Primary::LevelUp( _race, GetLevel(), seeds.seedPrimarySkill, getHeroClass() ? &getHeroClass()->properties : nullptr );
 
     DEBUG_LOG( DBG_GAME, DBG_INFO, "for " << GetName() << ", up " << Skill::Primary::String( primarySkill ) )
 
@@ -1861,7 +1898,7 @@ void Heroes::_levelUp( const bool skipSecondary, const bool autoselect, const bo
 
 void Heroes::_levelUpSecondarySkill( const HeroSeedsForLevelUp & seeds, const int primary, const bool autoselect, const bool isMapLoading )
 {
-    const auto [sec1, sec2] = _secondarySkills.FindSkillsForLevelUp( _race, seeds.seedSecondarySkill1, seeds.seedSecondarySkill2 );
+    const auto [sec1, sec2] = _secondarySkills.FindSkillsForLevelUp( _race, seeds.seedSecondarySkill1, seeds.seedSecondarySkill2, getHeroClass() );
 
     if ( sec1.isValid() && sec2.isValid() ) {
         DEBUG_LOG( DBG_GAME, DBG_INFO, GetName() << " select " << Skill::Secondary::String( sec1.Skill() ) << " or " << Skill::Secondary::String( sec2.Skill() ) )
@@ -2219,7 +2256,13 @@ Heroes::HeroSeedsForLevelUp Heroes::_getSeedsForLevelUp() const
     Rand::combineSeedWithValueHash( hash, defense );
     Rand::combineSeedWithValueHash( hash, power );
     Rand::combineSeedWithValueHash( hash, knowledge );
-    for ( int skillId = Skill::Secondary::PATHFINDING; skillId <= Skill::Secondary::ESTATES; ++skillId ) {
+    int lastSkill = Skill::numOfSecondarySkills;
+    while ( lastSkill > Skill::Secondary::ESTATES && !fheroes2ex::ScenarioRules::get().isSkillEnabled( lastSkill ) ) {
+        --lastSkill;
+    }
+    // Keep the original Armorer/Offense seed layout when only Armorer is enabled.
+    lastSkill = lastSkill == Skill::Secondary::ARMORER ? Skill::Secondary::OFFENSE : lastSkill;
+    for ( int skillId = Skill::Secondary::PATHFINDING; skillId <= lastSkill; ++skillId ) {
         Rand::combineSeedWithValueHash( hash, GetLevelSkill( skillId ) );
     }
 
@@ -2566,8 +2609,13 @@ OStreamBase & operator<<( OStreamBase & stream, const Heroes & hero )
     stream << base;
 
     // Heroes
-    return stream << hero._name << col << hero._experience << hero._secondarySkills << hero._army << hero._id << hero._portrait << hero._race << hero._objectTypeUnderHero
-                  << hero._path << hero._direction << hero._spriteIndex << hero._patrolCenter << hero._patrolDistance << hero._visitedObjects << hero._lastGroundRegion;
+    stream << hero._name << col << hero._experience << hero._secondarySkills << hero._army << hero._id << hero._portrait << hero._race
+           << hero._objectTypeUnderHero << hero._path << hero._direction << hero._spriteIndex << hero._patrolCenter << hero._patrolDistance
+           << hero._visitedObjects << hero._lastGroundRegion;
+    if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+        stream << hero._dimensionDoorsUsed;
+    }
+    return stream;
 }
 
 IStreamBase & operator>>( IStreamBase & stream, Heroes & hero )
@@ -2640,6 +2688,10 @@ IStreamBase & operator>>( IStreamBase & stream, Heroes & hero )
 
     stream >> hero._patrolDistance >> hero._visitedObjects >> hero._lastGroundRegion;
 
+    hero._dimensionDoorsUsed = 0;
+    if ( Game::GetVersionOfCurrentSaveFile() == CURRENT_FORMAT_VERSION ) {
+        stream >> hero._dimensionDoorsUsed;
+    }
     hero._army.SetCommander( &hero );
 
     return stream;

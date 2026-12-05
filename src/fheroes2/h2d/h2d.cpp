@@ -20,6 +20,7 @@
 
 #include "h2d.h"
 
+#include <algorithm>
 #include <functional>
 #include <set>
 #include <stdexcept>
@@ -31,7 +32,7 @@
 
 namespace
 {
-    const std::set<std::string, std::less<>> resurrectionH2DFileListSample{
+    const std::set<std::string, std::less<>> requiredResurrectionFiles{
         "abandoned_mine_crack.image",
         "abandoned_mine_desert.image",
         "abandoned_mine_lava.image",
@@ -82,8 +83,6 @@ namespace
         "observation_tower_snow_bottom_part.image",
         "observation_tower_snow_right_part.image",
         "observation_tower_snow_top_part.image",
-        "petrification_spell_icon.image",
-        "petrification_spell_icon_mini.image",
         "resolution_option_icon.image",
         "sorceress_castle_captain_quarter_left_side.image",
         "swordsman_walking_frame_extra_part.image",
@@ -135,9 +134,10 @@ namespace fheroes2::h2d
             throw std::logic_error( errorMessage );
         }
 
-        if ( reader.getAllFileNames() != resurrectionH2DFileListSample ) {
-            const std::string errorMessage{ "The list of files contained in '" + filePath
-                                            + "' does not match the sample. Make sure that you are using the latest version of the '" + fileName + "' file." };
+        const auto availableFiles = reader.getAllFileNames();
+        if ( !std::includes( availableFiles.begin(), availableFiles.end(), requiredResurrectionFiles.begin(), requiredResurrectionFiles.end() ) ) {
+            const std::string errorMessage{ "The '" + filePath + "' archive is missing required resources. Use the '" + fileName
+                                            + "' file shipped with this build." };
 
             VERBOSE_LOG( errorMessage )
             throw std::logic_error( errorMessage );

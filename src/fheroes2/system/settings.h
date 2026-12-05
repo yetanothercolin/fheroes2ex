@@ -106,6 +106,23 @@ public:
 
     void setCurrentMapInfo( Maps::FileInfo fi );
 
+    const std::string & getDefaultRuleset() const { return _defaultRuleset; }
+    void setDefaultRuleset( std::string id ) { _defaultRuleset = std::move( id ); }
+    const std::string & getScenarioRuleset() const { return _scenarioRuleset; }
+    const std::string & getScenarioRulesetMap() const { return _scenarioRulesetMap; }
+    const std::string & getScenarioRulesSnapshot() const { return _scenarioRulesSnapshot; }
+    void setScenarioRuleset( std::string map, std::string id )
+    {
+        _scenarioRulesetMap = std::move( map );
+        _scenarioRuleset = std::move( id );
+        _scenarioRulesSnapshot.clear();
+    }
+    void restoreScenarioRulesSnapshot( std::string map, std::string yaml )
+    {
+        setScenarioRuleset( std::move( map ), "saved" );
+        _scenarioRulesSnapshot = std::move( yaml );
+    }
+
     const Maps::FileInfo & getCurrentMapInfo() const
     {
         return _currentMapInfo;
@@ -445,6 +462,9 @@ private:
     int32_t _gameDifficulty;
 
     std::string _programPath;
+    std::string _defaultRuleset{ "original" };
+    // Scenario selection is session state. Save files already embed the resolved YAML.
+    std::string _scenarioRuleset, _scenarioRulesetMap, _scenarioRulesSnapshot;
 
     std::string _gameLanguage;
     // Not saved in the config file or savefile

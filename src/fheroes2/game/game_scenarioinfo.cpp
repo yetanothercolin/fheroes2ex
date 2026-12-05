@@ -35,6 +35,8 @@
 #include "cursor.h"
 #include "dialog.h"
 #include "dialog_selectscenario.h"
+#include "dialog_ruleset.h"
+#include "ruleset_catalog.h"
 #include "difficulty.h"
 #include "game.h" // IWYU pragma: associated
 #include "game_assets.h"
@@ -113,15 +115,15 @@ namespace
 
         // text game difficulty
         text.set( _( "Game Difficulty:" ), normalWhiteFont );
-        text.draw( rt.x, rt.y + 59, rt.width, display );
+        text.draw( rt.x, rt.y + 91, rt.width, display );
 
         // text opponents
         text.set( _( "Opponents:" ), normalWhiteFont );
-        text.draw( rt.x, rt.y + 164, rt.width, display );
+        text.draw( rt.x, rt.y + 196, rt.width, display );
 
         // text class
         text.set( _( "Class:" ), normalWhiteFont );
-        text.draw( rt.x, rt.y + 248, rt.width, display );
+        text.draw( rt.x, rt.y + 280, rt.width, display );
     }
 
     void RedrawMapTitle( const Settings & conf, const fheroes2::Rect & maxRoi, const fheroes2::Rect & centeredRoi )
@@ -162,7 +164,7 @@ namespace
         StringReplace( str, "%{rating}", Game::GetRating() );
 
         const fheroes2::Text text( str, fheroes2::FontType::normalWhite() );
-        const int32_t y = offset.y + 372;
+        const int32_t y = offset.y + 404;
         text.draw( offset.x, y, width_, fheroes2::Display::instance() );
 
         const int32_t textX = ( width_ > text.width() ) ? offset.x + ( width_ - text.width() ) / 2 : 0;
@@ -184,13 +186,13 @@ namespace
 
         fheroes2::drawMainMenuScreen();
 
-        fheroes2::StandardWindow background( 388, 397, true, display );
+        fheroes2::StandardWindow background( 388, 429, true, display );
 
         const fheroes2::Rect roi( background.activeArea() );
 
-        const fheroes2::Point pointDifficultyInfo( roi.x + 8, roi.y + 79 );
-        const fheroes2::Point pointOpponentInfo( roi.x + 8, roi.y + 181 );
-        const fheroes2::Point pointClassInfo( roi.x + 8, roi.y + 265 );
+        const fheroes2::Point pointDifficultyInfo( roi.x + 8, roi.y + 111 );
+        const fheroes2::Point pointOpponentInfo( roi.x + 8, roi.y + 213 );
+        const fheroes2::Point pointClassInfo( roi.x + 8, roi.y + 297 );
 
         const fheroes2::Sprite & scenarioBox = Assets::getImage( isEvilInterface ? ICN::METALLIC_BORDERED_TEXTBOX_EVIL : ICN::METALLIC_BORDERED_TEXTBOX_GOOD, 0 );
 
@@ -208,11 +210,11 @@ namespace
         std::vector<fheroes2::Rect> coordDifficulty;
         coordDifficulty.reserve( 5 );
 
-        coordDifficulty.emplace_back( roi.x + 8, roi.y + 78, difficultyCursorWidth, difficultyCursorHeight );
-        coordDifficulty.emplace_back( roi.x + 85, roi.y + 78, difficultyCursorWidth, difficultyCursorHeight );
-        coordDifficulty.emplace_back( roi.x + 161, roi.y + 78, difficultyCursorWidth, difficultyCursorHeight );
-        coordDifficulty.emplace_back( roi.x + 238, roi.y + 78, difficultyCursorWidth, difficultyCursorHeight );
-        coordDifficulty.emplace_back( roi.x + 315, roi.y + 78, difficultyCursorWidth, difficultyCursorHeight );
+        coordDifficulty.emplace_back( roi.x + 8, roi.y + 110, difficultyCursorWidth, difficultyCursorHeight );
+        coordDifficulty.emplace_back( roi.x + 85, roi.y + 110, difficultyCursorWidth, difficultyCursorHeight );
+        coordDifficulty.emplace_back( roi.x + 161, roi.y + 110, difficultyCursorWidth, difficultyCursorHeight );
+        coordDifficulty.emplace_back( roi.x + 238, roi.y + 110, difficultyCursorWidth, difficultyCursorHeight );
+        coordDifficulty.emplace_back( roi.x + 315, roi.y + 110, difficultyCursorWidth, difficultyCursorHeight );
 
         const int32_t buttonSelectWidth = Assets::getImage( ICN::BUTTON_MAP_SELECT_GOOD, 0 ).width();
 
@@ -253,6 +255,10 @@ namespace
 
         showCurrentlySelectedMapInfoInTextSupportMode( mapInfo );
         conf.setCurrentMapInfo( mapInfo );
+        const auto rulesetCatalog = fheroes2ex::discoverRulesets();
+        auto rulesetChoices = fheroes2ex::scenarioRulesets( mapInfo.filename, rulesetCatalog );
+        std::string selectedRuleset = fheroes2ex::prescribedRuleset( mapInfo.filename, conf.getDefaultRuleset(), rulesetCatalog );
+        const fheroes2::Rect rulesetRoi( roi.x + 95, roi.y + 57, roi.width - 103, 24 );
         updatePlayers( players, humanPlayerCount );
 
         // Load players parameters saved from the previous call of the scenario info dialog.
@@ -262,6 +268,8 @@ namespace
         playersInfo.UpdateInfo( players, pointOpponentInfo, pointClassInfo );
 
         DrawScenarioStaticInfo( roi );
+        fheroes2::Text( _( "Ruleset:" ), fheroes2::FontType::normalWhite() ).draw( roi.x + 8, rulesetRoi.y + 4, display );
+        fheroes2ex::drawRulesetSelect( rulesetRoi, rulesetChoices, selectedRuleset );
         RedrawDifficultyInfo( pointDifficultyInfo );
 
         const int icnIndex = isEvilInterface ? 1 : 0;
@@ -352,6 +360,16 @@ namespace
             buttonOk.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonOk.area() ) );
             buttonCancel.drawOnState( le.isMouseLeftButtonPressedAndHeldInArea( buttonCancel.area() ) );
 
+            if ( le.MouseClickLeft( rulesetRoi ) ) {
+                const auto selected = fheroes2ex::selectRuleset( rulesetRoi, rulesetChoices, selectedRuleset );
+                if ( selected ) {
+                    selectedRuleset = *selected;
+                    fheroes2ex::drawRulesetSelect( rulesetRoi, rulesetChoices, selectedRuleset );
+                    display.render( rulesetRoi );
+                }
+                continue;
+            }
+
             // click select
             if ( HotKeyPressEvent( Game::HotKeyEvent::MAIN_MENU_SELECT_MAP ) || le.MouseClickLeft( buttonSelectMaps.area() ) ) {
                 const Maps::FileInfo * fi = Dialog::SelectScenario( lists, false );
@@ -369,6 +387,9 @@ namespace
 
                     // The map is changed. Update the map data and do default initialization of players.
                     conf.setCurrentMapInfo( *fi );
+                    rulesetChoices = fheroes2ex::scenarioRulesets( fi->filename, rulesetCatalog );
+                    selectedRuleset = fheroes2ex::prescribedRuleset( fi->filename, conf.getDefaultRuleset(), rulesetCatalog );
+                    fheroes2ex::drawRulesetSelect( rulesetRoi, rulesetChoices, selectedRuleset );
 
                     mapTitleArea.restore();
                     RedrawMapTitle( conf, maxTextRoi, centeredTextRoi );
@@ -399,6 +420,7 @@ namespace
 
             if ( Game::HotKeyPressEvent( Game::HotKeyEvent::DEFAULT_OKAY ) || le.MouseClickLeft( buttonOk.area() ) ) {
                 DEBUG_LOG( DBG_GAME, DBG_INFO, "select maps: " << conf.getCurrentMapInfo().filename << ", difficulty: " << Difficulty::String( Game::getDifficulty() ) )
+                conf.setScenarioRuleset( conf.getCurrentMapInfo().filename, selectedRuleset );
                 result = fheroes2::GameMode::START_GAME;
 
                 // Fade-out screen before starting a scenario.
@@ -440,7 +462,10 @@ namespace
             }
 
             if ( le.isMouseRightButtonPressedInArea( roi ) ) {
-                if ( le.isMouseRightButtonPressedInArea( buttonSelectMaps.area() ) ) {
+                if ( le.isMouseRightButtonPressedInArea( rulesetRoi ) ) {
+                    fheroes2::showStandardTextMessage( _( "Ruleset" ), _( "Choose a ruleset for this game. The scenario's ruleset is preselected when available. Otherwise, your default is selected." ), Dialog::ZERO );
+                }
+                else if ( le.isMouseRightButtonPressedInArea( buttonSelectMaps.area() ) ) {
                     fheroes2::showStandardTextMessage( _( "Scenario" ), _( "Click here to select which scenario to play." ), Dialog::ZERO );
                 }
                 else if ( 0 <= GetRectIndex( coordDifficulty, le.getMouseCursorPos() ) ) {

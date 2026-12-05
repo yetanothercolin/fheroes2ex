@@ -178,7 +178,7 @@ namespace Editor
             return false;
         }
 
-        const std::vector<int32_t> & availableSpells = Spell::getAllSpellIdsSuitableForSpellBook( spellLevel );
+        const std::vector<int32_t> & availableSpells = Spell::getAllSpellIdsSuitableForSpellBook( spellLevel, {}, true );
         assert( !availableSpells.empty() );
 
         // Create a container of active and disabled spells.

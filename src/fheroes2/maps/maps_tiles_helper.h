@@ -33,6 +33,7 @@
 
 class Monster;
 class Spell;
+class Army;
 
 namespace MP2
 {
@@ -96,7 +97,7 @@ namespace Maps
 
     // Only for objects which always have spell(s): Shrine and Pyramid.
     Spell getSpellFromTile( const Tile & tile );
-    void setSpellOnTile( Tile & tile, const int spellId );
+    void setSpellOnTile( Tile & tile, const int spellId, bool manuallyAssigned = true );
 
     // Only for MP2::OBJ_MONSTER.
     void setMonsterOnTileJoinCondition( Tile & tile, const int32_t condition );
@@ -127,6 +128,9 @@ namespace Maps
     // Only for MP2::OBJ_WITCHS_HUT.
     Skill::Secondary getSecondarySkillFromWitchsHut( const Tile & tile );
 
+    // Choose only from the supplied, scenario-allowed skills; an empty result leaves the hut without a skill.
+    void setRandomWitchHutSkill( Tile & tile, const std::vector<int32_t> & skills );
+
     void setResourceOnTile( Tile & tile, const int resourceType, uint32_t value );
 
     Funds getFundsFromTile( const Tile & tile );
@@ -138,6 +142,11 @@ namespace Maps
     int getBarrierColorFromTile( const Tile & tile );
 
     void setColorOnTile( const Tile & tile, const PlayerColor color );
+
+    // Unlock a guarded dwelling after victory; initialize any scenario-specific capture reward once.
+    void captureDwellingOnTile( Tile & tile );
+    // Free Red-to-Black upgrades at an unlocked Dragon City when enabled by the scenario rules.
+    bool upgradeArmyAtDragonCity( const Tile & tile, Army & army );
 
     void setBarrierColorOnTile( Tile & tile, const int barrierColor );
 

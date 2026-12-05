@@ -184,6 +184,18 @@ public:
 
         // Resurrection artifacts.
 
+        BLACK_COWL,
+        PANOPLY_DRAGON_SLAYER,
+        SOLMYRS_LAMP,
+        SPHERE_SUPPRESSION,
+        WINGED_SANDALS,
+        SIEGE_MASTERS_ARSENAL,
+        GOLDEN_DOWN,
+        CORNUCOPIA,
+
+        ARMAGEDDONS_BLADE,
+        SWORD_OF_FROST,
+
         // IMPORTANT! Put all new artifacts just above this line.
         ARTIFACT_COUNT
     };
@@ -228,9 +240,14 @@ public:
     }
 
     int Level() const;
+    bool isAvailableForRandom() const;
     int LoyaltyLevel() const;
 
     double getArtifactValue() const;
+    double getArmyStrengthMultiplier() const;
+    bool isExtendedCombination() const { return id >= BLACK_COWL && id <= CORNUCOPIA; }
+    bool hasExtendedArtwork() const { return id >= BLACK_COWL && id < ARTIFACT_COUNT; }
+    std::vector<int32_t> getSpellIds() const;
 
     // artfx.icn
     uint32_t IndexSprite32() const
@@ -241,6 +258,9 @@ public:
 
         return id - 1;
     }
+
+    // Adventure-map frames are separate from artifact IDs: 207 belongs to the Magic Book.
+    uint32_t IndexSpriteMap() const;
 
     // return index from artifact.icn
     uint32_t IndexSprite64() const
@@ -255,8 +275,9 @@ public:
 
     std::string GetDescription() const
     {
-        return fheroes2::getArtifactData( id ).getDescription( ext );
+        return getDescriptionWithComponents();
     }
+    std::string getDescriptionWithComponents() const;
 
     static int32_t Rand( ArtLevel );
     static Artifact getArtifactFromMapSpriteIndex( const uint32_t index );

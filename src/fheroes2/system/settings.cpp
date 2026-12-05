@@ -158,6 +158,11 @@ bool Settings::Read( const std::string & filePath )
         setDebug( config.IntParams( "debug" ) );
     }
 
+    if ( config.Exists( "default ruleset" ) ) {
+        const std::string id = config.StrParams( "default ruleset" );
+        setDefaultRuleset( id.empty() ? "original" : id );
+    }
+
     // game language
     sval = config.StrParams( "lang" );
     if ( !sval.empty() ) {
@@ -417,6 +422,8 @@ std::string Settings::getOptionsString() const
     else {
         musicType = "original";
     }
+
+    os << "default ruleset = " << _defaultRuleset << std::endl << std::endl;
 
     os << "# fheroes2 configuration file (saved by version " ENGINE_VERSION ")" << std::endl;
     os << std::endl

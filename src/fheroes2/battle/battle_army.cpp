@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <map>
 #include <numeric>
 
 #include "artifact.h"
@@ -36,6 +37,7 @@
 #include "heroes_base.h"
 #include "monster_anim.h"
 #include "resource.h"
+#include "scenario_rules.h"
 #include "skill.h"
 
 namespace
@@ -80,6 +82,11 @@ Battle::Force::Force( Army & parent, bool opposite, TroopsUidGenerator & generat
             uids.push_back( 0 );
 
             continue;
+        }
+
+        // Capture the strongest reduction from the starting army so casualties and summons never alter it.
+        if ( const auto * unitRules = fheroes2ex::ScenarioRules::get().unitOverride( troop->GetID() ) ) {
+            _spellCostReduction = std::max( _spellCostReduction, unitRules->battleSpellCostReduction );
         }
 
         int32_t idx = army.isSpreadFormation() ? static_cast<int32_t>( i ) * 22 : 22 + static_cast<int32_t>( i ) * 11;
@@ -301,6 +308,38 @@ uint32_t Battle::Force::calculateExperienceBasedOnLosses() const
 
 void Battle::Force::syncOriginalArmy() const
 {
-    _applyActionToTroopsFromOriginalArmy(
-        []( Troop & troop, const Unit & unit ) { troop.SetCount( unit.GetDead() >= unit.GetMaxCount() ? 0 : unit.GetMaxCount() - unit.GetDead() ); } );
+    std::map<int, std::pair<uint64_t, uint64_t>> totals;
+    _applyActionToTroopsFromOriginalArmy( [&]( const Troop &, const Unit & unit ) {
+        const auto * patch = fheroes2ex::ScenarioRules::get().unitOverride( unit.GetID() );
+        if ( patch && patch->retainBattleGrowth == false ) {
+            auto & total = totals[unit.GetID()];
+            total.first += unit.GetInitialCount();
+            total.second += unit.getBattleSettlementCount();
+        }
+    } );
+    std::map<int, uint64_t> excess;
+    for ( const auto & [id, total] : totals ) excess[id] = total.second > total.first ? total.second - total.first : 0;
+    _applyActionToTroopsFromOriginalArmy( [&]( Troop & troop, const Unit & unit ) {
+        uint32_t count = unit.getBattleSettlementCount();
+        auto it = excess.find( unit.GetID() );
+        if ( it != excess.end() && count > unit.GetInitialCount() ) {
+            const uint32_t removed = static_cast<uint32_t>( std::min<uint64_t>( it->second, count - unit.GetInitialCount() ) );
+            count -= removed;
+            it->second -= removed;
+        }
+        troop.SetCount( count );
+    } );
+}
+
+uint64_t Battle::Force::calculateLostHitPoints() const
+{
+    uint64_t total = 0;
+    // Original stacks only: summoned troops and mirror images do not supply bodies.
+    _applyActionToTroopsFromOriginalArmy( [&]( const Troop &, const Unit & unit ) {
+        const uint32_t survivors = unit.getBattleSettlementCount();
+        if ( survivors < unit.GetInitialCount() ) {
+            total += static_cast<uint64_t>( unit.GetInitialCount() - survivors ) * unit.Monster::GetHitPoints();
+        }
+    } );
+    return total;
 }

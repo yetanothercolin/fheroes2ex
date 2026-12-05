@@ -41,7 +41,7 @@ Battle::Catapult::Catapult( const HeroBase & hero )
     , doubleDamageChance( 25 )
     , canMiss( true )
 {
-    switch ( hero.GetLevelSkill( Skill::Secondary::BALLISTICS ) ) {
+    switch ( hero.getEffectiveSecondarySkillLevel( Skill::Secondary::BALLISTICS ) ) {
     case Skill::Level::BASIC:
         doubleDamageChance = 50;
         canMiss = false;

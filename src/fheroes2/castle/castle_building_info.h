@@ -40,9 +40,11 @@ namespace fheroes2
     // Returns the upgraded building ID for the given one or the input building if no upgrade is available.
     BuildingType getUpgradeForBuilding( const int race, const BuildingType buildingId );
 
+    BuildingType getOriginalBuildingRequirement( const int race, const BuildingType building );
+
     BuildingType getBuildingRequirement( const int race, const BuildingType building );
 
-    std::string getBuildingRequirementString( const int race, const BuildingType building );
+    std::string getBuildingRequirementString( int race, BuildingType building, bool gildedStatue = false );
 
     int getIndexBuildingSprite( const BuildingType build );
 

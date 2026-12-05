@@ -1,84 +1,48 @@
-# fheroes2
+# fheroes2ex
 
-**fheroes2** is a recreation of the Heroes of Might and Magic II game engine.
+fheroes2ex is an unofficial, experimental fork of [fheroes2](https://github.com/ihhub/fheroes2), based on version 1.1.18 of the upstream Heroes of Might and Magic II engine.
+You're welcome to build it from source and try it. Expect bugs and balance changes. Stability and save compatibility between fork builds are not guaranteed.
 
-This open source multiplatform project, written from scratch, is designed to reproduce the original game with significant
-improvements in gameplay, graphics and logic (including support for high-resolution graphics, improved AI, numerous fixes
-and user interface improvements), breathing new life into one of the most addictive turn-based strategy games.
+## Build and play
 
-You can find a complete list of all of our changes and enhancements in [**this page**](docs/GAME_IMPROVEMENTS.md).
+On macOS or Linux, install a C++17 compiler, CMake 3.24 or newer, Make, gettext, SDL2, SDL2_mixer, and zlib.
+See the [upstream development guide](docs/DEVELOPMENT.md) for platform-specific dependencies.
 
-<p align="center">
-    <img src="docs/images/screenshots/screenshot_world_map.webp" width="820" alt="Screenshot of the world map">
-</p>
+From the checkout root, build the game and point it at your own Heroes II data directory. The directory should contain `data/HEROES2.AGG`.
+Keep any original maps and the optional Price of Loyalty archive in the same layout as your existing installation.
 
-<p align="center">
-    <img src="docs/images/screenshots/screenshot_battle.webp" width="410" alt="Screenshot of the battle screen">
-    <img src="docs/images/screenshots/screenshot_castle.webp" width="410" alt="Screenshot of the castle screen">
-</p>
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+cmake --build build --parallel
+FHEROES2_DATA="/path/to/heroes2-data" ./fheroes2ex
+```
 
-## Download and Install
+On macOS, an existing installation often uses `~/Library/Application Support/fheroes2`. Use the repository-root executable for this setup so it can find the
+included engine data and rulesets. The [upstream installation guide](docs/INSTALL.md#gathering-game-resources) explains how to obtain and lay out game resources.
+Upstream downloads and package-manager builds install upstream fheroes2.
 
-Please follow the [**installation guide**](docs/INSTALL.md) to download and install fheroes2.
+## Choose a ruleset
 
-[![Github Downloads](https://img.shields.io/github/downloads/ihhub/fheroes2/total.svg)](https://github.com/ihhub/fheroes2/releases)
+Pick a default in **Main Menu → Settings**, or choose a ruleset when starting a scenario or setting up a Battle Only match.
 
-## Copyright
+| Ruleset | What it adds |
+| --- | --- |
+| **Original rules** | The original balance and random content pools, with the fork's general interface improvements |
+| **exRebalance** | Revised unit stats, building paths, spell balance, and passive abilities |
+| **exCasters** | exRebalance plus alternate hero classes, active unit spells, Divination, and additional spells |
+| **exUnlimited** | exCasters plus extended combination artifacts, the ultimate swords, and Frost Wyrms |
 
-All rights for the original game and its resources belong to former The 3DO Company. These rights were transferred to Ubisoft.
-We do not encourage and do not support any form of illegal usage of the original game. We strongly advise to purchase the original
-game on [**GOG**](https://www.gog.com) or [**Ubisoft Store**](https://store.ubi.com) platforms. Alternatively, you can download a
-free demo version of the game. Please refer to the [**installation guide**](docs/INSTALL.md) for more information.
+The [fork guide](docs/fheroes2ex.md) explains the presets, YAML overrides, saves, and tests. Start with the [example rules file](examples/balance-example.yaml)
+if you want to customize a scenario.
 
-## License
+## Feedback and credits
 
-The project's source code is licensed under the [**GNU General Public License v2.0**](LICENSE).
+For a fork-specific bug, [open an issue here](https://github.com/yetanothercolin/fheroes2ex/issues) with the commit, platform, ruleset, and steps to reproduce.
+See [Contributing](CONTRIBUTING.md) for the test commands and artwork locations.
 
-The project's art is licensed under the [**Creative Commons Attribution-ShareAlike 4.0 International (CC-BY-SA 4.0)**](LICENSE-ART).
-More details about each artwork can be found by opening [resurrection.h2d](files/data/resurrection.h2d) in a text editor.
+Credit for the engine and the upstream assets goes to the [fheroes2 project](https://github.com/ihhub/fheroes2).
+Its [website](https://ihhub.github.io/fheroes2/), [documentation](docs/README.md), and [funding links](https://github.com/ihhub/fheroes2#donation)
+cover the upstream project. You'll need your own copy of the full game or demo resources to play.
 
-Initially, the project was developed on [**sourceforge**](https://sourceforge.net/projects/fheroes2/).
-
-## Contribution and Development
-
-This repository is a place for everyone. If you want to contribute, please read more to learn [**how you can contribute**](docs/FAQ.md#q-how-can-i-contribute-to-the-project).
-
-### Developing fheroes2 engine
-
-To build the project from source, please follow [**this guide**](docs/DEVELOPMENT.md).
-
-[![Build Status](https://github.com/ihhub/fheroes2/actions/workflows/push.yml/badge.svg)](https://github.com/ihhub/fheroes2/actions)
-[![Bugs](https://sonarcloud.io/api/project_badges/measure?project=ihhub_fheroes2&metric=bugs)](https://sonarcloud.io/dashboard?id=ihhub_fheroes2)
-[![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=ihhub_fheroes2&metric=code_smells)](https://sonarcloud.io/dashboard?id=ihhub_fheroes2)
-[![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=ihhub_fheroes2&metric=duplicated_lines_density)](https://sonarcloud.io/dashboard?id=ihhub_fheroes2)
-
-To assist with the graphical asset efforts of the project, please look at our [**graphical artist guide**](docs/GRAPHICAL_ASSETS.md).
-
-If you would like to help translating the project, please read the [**translation guide**](docs/TRANSLATION.md).
-
-### Developing fheroes2 documentation site
-
-To build the [website](https://ihhub.github.io/fheroes2/) from source, please follow
-[**this guide**](docs/WEBSITE_LOCAL_DEV.md).
-
-## Donation
-
-We accept donations via [**Patreon**](https://www.patreon.com/fheroes2), [**PayPal**](https://www.paypal.com/paypalme/fheroes2) or [**Boosty**](https://boosty.to/fheroes2).
-All donations will be used only for the future project development as we do not consider this project as a source of income by any means.
-
-[![Patreon Donate](https://img.shields.io/badge/Donate-Patreon-green.svg)](https://www.patreon.com/fheroes2)
-[![Paypal Donate](https://img.shields.io/badge/Donate-PayPal-green.svg)](https://www.paypal.com/paypalme/fheroes2)
-[![Boosty Donate](https://img.shields.io/badge/Donate-Boosty-green.svg)](https://boosty.to/fheroes2)
-
-## Contacts
-
-Follow us on social networks: [**Facebook**](https://www.facebook.com/groups/fheroes2) or [**VK**](https://vk.com/fheroes2).
-We also have a [**Discord**](https://discord.gg/xF85vbZ) server to discuss the development of the project.
-
-[![Facebook](https://img.shields.io/badge/Facebook-blue.svg)](https://www.facebook.com/groups/fheroes2)
-[![VK](https://img.shields.io/badge/VK-blue.svg)](https://vk.com/fheroes2)
-[![Discord](https://img.shields.io/discord/733093692860137523.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/xF85vbZ)
-
-## Frequently Asked Questions (FAQ)
-
-You can find answers to the most commonly asked questions on our [**F.A.Q. page**](docs/FAQ.md).
+The engine source is distributed under the [GNU General Public License](LICENSE), with terms stated in the source notices.
+Upstream engine artwork is distributed under [CC BY-SA 4.0](LICENSE-ART). See the [artwork section](docs/fheroes2ex.md#fork-artwork) for the fork's asset sources.

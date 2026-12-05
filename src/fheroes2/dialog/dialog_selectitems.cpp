@@ -1080,13 +1080,14 @@ namespace Dialog
     }
 }
 
-Skill::Secondary Dialog::selectSecondarySkill( const Heroes & hero, const int32_t skillId /* = Skill::Secondary::UNKNOWN */ )
+Skill::Secondary Dialog::selectSecondarySkill( const Heroes & hero, const int32_t skillId )
 {
     std::vector<int32_t> skills;
     skills.reserve( static_cast<size_t>( Skill::numOfSecondarySkills ) * 3 );
 
     for ( int i = 0; i < Skill::numOfSecondarySkills * 3; ++i ) {
-        if ( !hero.HasSecondarySkill( SelectEnumSecSkill::getSkillFromListIndex( i ) ) ) {
+        const int skill = SelectEnumSecSkill::getSkillFromListIndex( i );
+        if ( !hero.HasSecondarySkill( skill ) ) {
             skills.push_back( i );
         }
     }
@@ -1116,7 +1117,8 @@ Skill::Secondary Dialog::selectSecondarySkill( const Heroes & hero, const int32_
 Spell Dialog::selectSpell( const int32_t spellId, const bool includeRandomSpells, const std::set<int32_t> & excludeSpellsList /* = {} */,
                            const int32_t spellsLevel /* = -1 */ )
 {
-    std::vector<int32_t> spells = Spell::getAllSpellIdsSuitableForSpellBook( spellsLevel, excludeSpellsList );
+    // This dialog authors maps, heroes, scrolls, and battle setups. Active game rules must not hide editable spell IDs.
+    std::vector<int32_t> spells = Spell::getAllSpellIdsSuitableForSpellBook( spellsLevel, excludeSpellsList, true );
 
     if ( includeRandomSpells ) {
         // We add random spell items to the end of the list.
@@ -1207,7 +1209,7 @@ Monster Dialog::selectMonster( const int32_t monsterId )
 
     // Skip Monster::UNKNOWN and start from the next one.
     std::iota( monsters.begin(), monsters.end(), Monster::UNKNOWN + 1 );
-    monsters.erase( std::remove_if( monsters.begin(), monsters.end(), []( const int id ) { return Monster( id ).isRandomMonster(); } ), monsters.end() );
+    monsters.erase( std::remove_if( monsters.begin(), monsters.end(), []( const int id ) { return !Monster( id ).isRandomPoolEligible(); } ), monsters.end() );
 
     if ( monsters.empty() ) {
         fheroes2::showStandardTextMessage( _( "Warning" ), _( "There are no monsters to select from." ), Dialog::OK );

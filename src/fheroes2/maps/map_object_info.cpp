@@ -3845,7 +3845,9 @@ namespace
         // Assign temporary sprites for the Magic Book.
         addArtifactObject( Artifact::MAGIC_BOOK, MP2::OBJ_ARTIFACT, 207U );
 
-        for ( uint32_t artifactId = Artifact::SPELL_SCROLL; artifactId < Artifact::ARTIFACT_COUNT; ++artifactId ) {
+        // FH2M maps store indices into this table. Inventory-only combination artifacts must not
+        // shift the following random-artifact entries or reuse the Magic Book's map sprite.
+        for ( uint32_t artifactId = Artifact::SPELL_SCROLL; artifactId <= Artifact::SPADE_NECROMANCY; ++artifactId ) {
             addArtifactObject( artifactId, MP2::OBJ_ARTIFACT, artifactId * 2U - 1U );
         }
 
@@ -3861,6 +3863,11 @@ namespace
             object.groundLevelParts.emplace_back( MP2::OBJ_ICN_TYPE_OBJNARTI, 165U, fheroes2::Point{ -1, 0 }, MP2::OBJ_NONE, Maps::SHADOW_LAYER );
 
             objects.emplace_back( std::move( object ) );
+        }
+
+        // Append new objects after all native/random entries to preserve stored FH2M object indices.
+        for ( int artifact = Artifact::BLACK_COWL; artifact < Artifact::ARTIFACT_COUNT; ++artifact ) {
+            addArtifactObject( artifact, MP2::OBJ_ARTIFACT, Artifact( artifact ).IndexSpriteMap() );
         }
     }
 
@@ -5957,6 +5964,11 @@ namespace
 
             objects.emplace_back( std::move( object ) );
         }
+        // Append explicit placement without shifting any existing monster object IDs.
+        Maps::ObjectInfo wyrm{ MP2::OBJ_MONSTER };
+        wyrm.groundLevelParts.emplace_back( MP2::OBJ_ICN_TYPE_MONS32, Monster::FROST_WYRM - 1, fheroes2::Point{ 0, 0 }, MP2::OBJ_MONSTER, Maps::OBJECT_LAYER );
+        wyrm.metadata[0] = Monster::FROST_WYRM;
+        objects.emplace_back( std::move( wyrm ) );
     }
 
     void populateExtraBoatDirections( std::vector<Maps::ObjectInfo> & objects )

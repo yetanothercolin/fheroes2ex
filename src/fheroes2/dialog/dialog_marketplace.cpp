@@ -29,6 +29,7 @@
 #include <utility>
 #include <vector>
 
+#include "building_trade.h"
 #include "cursor.h"
 #include "dialog.h" // IWYU pragma: associated
 #include "game_assets.h"
@@ -55,11 +56,9 @@
 
 namespace
 {
-    constexpr uint32_t tradingPostValue{ 3 };
-
     uint32_t GetTradeCosts( const Kingdom & kingdom, const int rs_from, const int rs_to, const bool tradingPost )
     {
-        return fheroes2::getTradeCost( ( tradingPost ? tradingPostValue : kingdom.GetCountMarketplace() ), rs_from, rs_to );
+        return fheroes2::getTradeCost( fheroes2::getMarketplaceCount( kingdom, tradingPost ), rs_from, rs_to );
     }
 
     std::string GetStringTradeCosts( const Kingdom & kingdom, int rs_from, int rs_to, bool tradingPost )
@@ -77,26 +76,11 @@ namespace
         return res;
     }
 
-    std::string getExchangeRateText( const bool isTradingPost, const uint32_t marketCount )
+    std::string getExchangeRateText( const uint32_t marketCount )
     {
-        std::string temp;
-
-        if ( isTradingPost ) {
-            temp = _( "The Trading Post provides exchange rates equivalent to %{count} marketplaces." );
-        }
-        else if ( marketCount == 1 ) {
-            return _( "You currently control 1 marketplace. The more marketplaces you control, the better the exchange rate." );
-        }
-        else if ( marketCount >= 9 ) {
-            return _(
-                "You currently control enough marketplaces that the exchange rate has peaked. Controlling additional marketplaces will not improve the exchange rate." );
-        }
-        else {
-            temp = _( "You currently control %{count} marketplaces. The more marketplaces you control, the better the exchange rate." );
-        }
-
-        StringReplace( temp, "%{count}", isTradingPost ? tradingPostValue : marketCount );
-        return temp;
+        std::string text = _( "Your best available exchange rate is equivalent to %{count} marketplaces. A hero standing on a Trading Post provides the rate of 3 marketplaces throughout your kingdom. Rates improve up to 9 marketplaces." );
+        StringReplace( text, "%{count}", marketCount );
+        return text;
     }
 
     fheroes2::Rect renderExchangeRate( const fheroes2::Point offset, const uint32_t marketCount, fheroes2::Image & output, const bool isEvilInterface )
@@ -446,7 +430,7 @@ void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
     RedrawToResource( pt2, false, kingdom, fromTradingPost, 0 );
 
     const fheroes2::Rect exchangeRateRoi = renderExchangeRate( { pos_rt.x + pos_rt.width / 2, rectsFrom.back().y },
-                                                               ( fromTradingPost ? tradingPostValue : kingdom.GetCountMarketplace() ), display, isEvilInterface );
+                                                               fheroes2::getMarketplaceCount( kingdom, fromTradingPost ), display, isEvilInterface );
 
     uint32_t count_sell = 0;
     uint32_t count_buy = 0;
@@ -509,10 +493,10 @@ void Dialog::Marketplace( Kingdom & kingdom, bool fromTradingPost )
         }
 
         if ( le.isMouseLeftButtonPressedInArea( exchangeRateRoi ) ) {
-            fheroes2::showStandardTextMessage( _( "Exchange Rate" ), getExchangeRateText( fromTradingPost, kingdom.GetCountMarketplace() ), Dialog::OK );
+            fheroes2::showStandardTextMessage( _( "Exchange Rate" ), getExchangeRateText( fheroes2::getMarketplaceCount( kingdom, fromTradingPost ) ), Dialog::OK );
         }
         else if ( le.isMouseRightButtonPressedInArea( exchangeRateRoi ) ) {
-            fheroes2::showStandardTextMessage( _( "Exchange Rate" ), getExchangeRateText( fromTradingPost, kingdom.GetCountMarketplace() ), Dialog::ZERO );
+            fheroes2::showStandardTextMessage( _( "Exchange Rate" ), getExchangeRateText( fheroes2::getMarketplaceCount( kingdom, fromTradingPost ) ), Dialog::ZERO );
         }
 
         // gift resources

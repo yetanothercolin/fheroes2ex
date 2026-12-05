@@ -329,8 +329,7 @@ namespace
             case CursorPosition::PrevLine:
             case CursorPosition::NextLine:
                 if ( !_isMultiLineText ) {
-                    // This value shall not be called for a single line text.
-                    assert( 0 );
+                    // Hardware Up/Down keys are valid input, but a single-line field has no adjacent line.
                     return;
                 }
 

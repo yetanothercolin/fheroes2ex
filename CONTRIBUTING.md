@@ -1,14 +1,7 @@
-# Contribution and Development
+# Contributing to fheroes2ex
 
-This repository is a place for everyone. [**If you want to contribute, please read more here**](https://github.com/ihhub/fheroes2/wiki/F.A.Q.#q-how-can-i-contribute-to-the-project).
+This experimental fork welcomes bug reports and feedback on its rulesets. Please use the [fork's issues](https://github.com/yetanothercolin/fheroes2ex/issues)
+and include the commit or build, platform, ruleset, scenario, and steps to reproduce. A save from just before the problem is useful when available.
 
-[**To build the project from source, please follow this guide**](docs/DEVELOPMENT.md).
-
-[![Build Status](https://github.com/ihhub/fheroes2/actions/workflows/push.yml/badge.svg)](https://github.com/ihhub/fheroes2/actions)
-[![Bugs](https://sonarcloud.io/api/project_badges/measure?project=ihhub_fheroes2&metric=bugs)](https://sonarcloud.io/dashboard?id=ihhub_fheroes2)
-[![Code Smells](https://sonarcloud.io/api/project_badges/measure?project=ihhub_fheroes2&metric=code_smells)](https://sonarcloud.io/dashboard?id=ihhub_fheroes2)
-[![Duplicated Lines (%)](https://sonarcloud.io/api/project_badges/measure?project=ihhub_fheroes2&metric=duplicated_lines_density)](https://sonarcloud.io/dashboard?id=ihhub_fheroes2)
-
-To assist with the graphical asset efforts of the project, please look at our [**graphical artist guide**](docs/GRAPHICAL_ASSETS.md).
-
-If you would like to help translating the project, please read the [**translation guide**](docs/TRANSLATION.md).
+See the [fork guide](docs/fheroes2ex.md#build-and-tests) for the CMake build and tests and the [artwork section](docs/fheroes2ex.md#fork-artwork)
+for editing the fork's PNGs. The [upstream development guide](docs/DEVELOPMENT.md) covers the base engine and platform dependencies.

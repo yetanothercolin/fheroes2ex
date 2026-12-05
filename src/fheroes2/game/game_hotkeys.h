@@ -188,6 +188,13 @@ namespace Game
         ARMY_DISMISS,
         ARMY_SWAP,
 
+        BATTLE_ALTERNATE_ACTION,
+
+        TOWN_REROLL_HERO,
+        TRADE_AUTO,
+        TRADE_CLEAR,
+        DEFAULT_MAX_MIN,
+
         // WARNING! Put all new event only above this line. No adding in between.
         NO_EVENT,
     };
