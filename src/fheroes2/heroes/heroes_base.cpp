@@ -741,7 +741,15 @@ void HeroBase::SpellCasted( const Spell & spell )
         hero->setDimensionDoorUsage( hero->getDimensionDoorUses() + 1 );
     }
     _spellPoints -= std::min( spell.spellPoints( this ), _spellPoints );
-    _movePoints -= std::min( spell.movePoints(), _movePoints );
+
+    const uint32_t requiredMovePoints{ spell.movePoints() };
+
+    _movePoints -= std::min( requiredMovePoints, _movePoints );
+
+    if ( requiredMovePoints > 0 ) {
+        // A sleeping hero cannot move so wake him up.
+        ResetModes( Heroes::SLEEPER );
+    }
 }
 
 bool HeroBase::CanLearnSpell( const Spell & spell ) const

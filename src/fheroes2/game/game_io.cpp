@@ -66,7 +66,7 @@ namespace
 
     bool isSupportedSaveFormat( const uint16_t version )
     {
-        return version == CURRENT_FORMAT_VERSION || ( version >= LAST_SUPPORTED_FORMAT_VERSION && version <= FORMAT_VERSION_1180_RELEASE );
+        return version == CURRENT_FORMAT_VERSION || ( version >= LAST_SUPPORTED_FORMAT_VERSION && version <= FORMAT_VERSION_1190_RELEASE );
     }
 
     struct HeaderSAV final

@@ -3870,6 +3870,10 @@ msgstr "Personalidade:"
 msgid "Best Monster:"
 msgstr "Melhor Criatura:"
 
+#, fuzzy
+msgid "Select monster:"
+msgstr "Selecionar Monstro:"
+
 msgid "Random Castle Name"
 msgstr "Nome Aleat. (Castelo)"
 
@@ -4051,14 +4055,11 @@ msgstr "Exclui um evento existente."
 msgid "Effects:"
 msgstr "Efeitos:"
 
-msgid "Conditions:"
-msgstr "Condições:"
+msgid "Computer colors allowed to get the event:"
+msgstr "Cores de computador permitidas para obter o evento:"
 
 msgid "Cancel event after first visit"
 msgstr "Cancelar evento após a primeira visita"
-
-msgid "Computer colors allowed to get the event:"
-msgstr "Cores de computador permitidas para obter o evento:"
 
 msgid "Set Experience value:"
 msgstr "Definir o valor da Experiência:"
@@ -4087,6 +4088,14 @@ msgstr "Excluir Habilidade Secundária"
 msgid "Delete the Secondary Skill from the event."
 msgstr "Excluir a Habilidade Secundária do evento."
 
+#, fuzzy
+msgid "Delete Monsters"
+msgstr "Selecionar Monstros:"
+
+#, fuzzy
+msgid "Delete the monsters from the event."
+msgstr "Excluir a Habilidade Secundária do evento."
+
 msgid "No resources will be part of this event."
 msgstr "Nenhum recurso fará parte deste evento."
 
@@ -4101,6 +4110,10 @@ msgstr ""
 "Se essa caixa de seleção estiver marcada, o evento será acionado apenas uma "
 "vez. Se não estiver marcada, o evento será acionado toda vez que um dos "
 "jogadores especificados cruzar o bloco do evento."
+
+#, fuzzy
+msgid "No monster will be given by the event."
+msgstr "Nenhum artefato será concedido pelo evento."
 
 msgid "Click to make selection."
 msgstr "Clique para fazer a seleção."
@@ -8323,6 +8336,10 @@ msgstr ""
 "esperar que eu dê meus mapas de graça!\""
 
 msgid ""
+"The monsters cannot join your full army. Insulted by this, they run away."
+msgstr ""
+
+msgid ""
 "You come upon an obelisk made from a type of stone you have never seen "
 "before. Staring at it intensely, the smooth surface suddenly changes to an "
 "inscription. The inscription is a piece of a lost ancient map. Quickly you "
@@ -8847,6 +8864,16 @@ msgstr "Definir o valor da Mana:"
 
 msgid "View Spell Points Info"
 msgstr "Ver Informações Sobre a Mana"
+
+#, fuzzy
+msgid "Sleep Mode"
+msgstr "Modo de Riacho"
+
+msgid ""
+"The Hero is currently in sleep mode. When a Hero is in sleep mode, the "
+"player will not be reminded of any remaining movement points for this Hero "
+"when ending their turn."
+msgstr ""
 
 msgid "Set patrol radius in tiles:"
 msgstr "Definir raio de patrulha em ladrilhos:"
@@ -12729,11 +12756,12 @@ msgstr ""
 msgid "Summon Boat"
 msgstr "Invocar Barco"
 
+#, fuzzy
 msgid ""
-"Summons the nearest unoccupied and either friendly or neutral boat to an "
+"Summons the nearest unoccupied boat that is either friendly or neutral to an "
 "adjacent shore location. A friendly boat is one which you just built or were "
 "the most recent player to occupy. A neutral boat is one which no player has "
-"occupied yet."
+"yet occupied."
 msgstr ""
 "Invoca o barco desocupado mais próximo, amigo ou neutro, para um local "
 "costeiro adjacente. Um barco amigo é aquele que você acabou de construir ou "
@@ -12973,41 +13001,5 @@ msgstr ""
 msgid "An unknown force is being resurrected..."
 msgstr "Uma força misteriosa está ressuscitando..."
 
-#~ msgid "(Rate: %{percent})"
-#~ msgstr "(Nível: %{percent})"
-
-#~ msgid "Increases a unit's attack skill."
-#~ msgstr "Aumenta a Habilidade de Ataque de uma unidade."
-
-#~ msgid "Easy"
-#~ msgstr "Fácil"
-
-#~ msgid "Hard"
-#~ msgstr "Difícil"
-
-#, fuzzy
-#~ msgid ""
-#~ "RESURRECTION\n"
-#~ "CAMPAIGN"
-#~ msgstr ""
-#~ "CAMPANHA\n"
-#~ "DA EXPANSÃO"
-
-#~ msgid "Create a new map from scratch."
-#~ msgstr "Crie um novo mapa do zero."
-
-#~ msgid ""
-#~ "Cell\n"
-#~ "Details"
-#~ msgstr ""
-#~ "Detalhes do\n"
-#~ "Ladrilho"
-
-#~ msgid "and many-many other contributors and supporters!"
-#~ msgstr "e muitos outros colaboradores e apoiadores!"
-
-#~ msgid "AI"
-#~ msgstr "IA"
-
-#~ msgid "Click to set this hero to be AI-controlled."
-#~ msgstr "Clique para definir este herói como controlado pela IA."
+#~ msgid "Conditions:"
+#~ msgstr "Condições:"

@@ -1180,7 +1180,7 @@ prevent the scenario from starting and produce a filename-specific error. A bad 
 
 ## Saved games
 
-New saves use **fheroes2ex format 17** and preserve the game's resolved YAML snapshot and current Dimension Door usage.
+New saves use **fheroes2ex format 18** and preserve the game's resolved YAML snapshot and current Dimension Door usage.
 Loading restores the saved world and rules without the original map or sidecar.
 Supported upstream fheroes2 saves load under Original rules. Earlier fheroes2ex save formats are unsupported.
 Upstream fheroes2 cannot open fork saves.

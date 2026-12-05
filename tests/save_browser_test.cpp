@@ -189,7 +189,7 @@ namespace
         Maps::FileInfo info;
         check( Game::LoadSAV2FileInfo( save.string(), info, true ) && info.saveGrouping.hasSeed && info.saveGrouping.seed == seed
                    && !info.saveGrouping.isCampaign && info.saveGrouping.scenarioFile == "7_deserts.fh2m", "new save header exposes scenario and exact map seed" );
-        for ( const auto version : { FORMAT_VERSION_1180_RELEASE, FORMAT_VERSION_1150_RELEASE } ) {
+        for ( const auto version : { FORMAT_VERSION_1190_RELEASE, FORMAT_VERSION_1180_RELEASE, FORMAT_VERSION_1150_RELEASE } ) {
             const auto legacy = directory.path / ( "old-" + std::to_string( version ) + ".sav2" );
             writeLegacy( legacy, version );
             check( Game::LoadSAV2FileInfo( legacy.string(), info, true ) && info.saveGrouping.hasSeed && info.saveGrouping.seed == seed,
@@ -201,7 +201,7 @@ namespace
         }
         const auto checkScenarioCatalog = [&]() {
             const auto files = fheroes2ex::readSaveBrowserFiles( directory.path.string(), ".sav2" );
-            check( files.size() == 3, "catalog contains every supported save" );
+            check( files.size() == 4, "catalog contains every supported save" );
             for ( const auto & file : files ) {
                 check( file.saveGrouping.hasSeed && file.saveGrouping.seed == seed && file.saveGrouping.scenarioFile == "7_deserts.fh2m",
                        "cached and fresh metadata preserve exact scenario identity" );
@@ -222,10 +222,12 @@ namespace
         checkScenarioCatalog();
         check( std::filesystem::file_size( cachePath ) > 4, "invalid cache is rebuilt without hiding saves" );
         const auto retired = directory.path / "previous-ex.sav2";
-        writeLegacy( retired, 20015 );
+        writeLegacy( retired, 20016 );
         check( !Game::LoadSAV2FileInfo( retired.string(), info, true ), "previous fheroes2ex saves are rejected by the header reader" );
         check( Game::Load( ( directory.path / "old-10034.sav2" ).string() ) == fheroes2::GameMode::START_GAME && world.GetMapSeed() == seed,
                "standard fheroes2 saves still load fully" );
+        check( Game::Load( ( directory.path / "old-10035.sav2" ).string() ) == fheroes2::GameMode::START_GAME && world.GetMapSeed() == seed,
+               "upstream saves with the new map-event layout load fully" );
         check( Game::Load( save.string() ) == fheroes2::GameMode::START_GAME && world.GetMapSeed() == seed, "new header still loads a playable game" );
 
         auto & campaign = Campaign::CampaignSaveData::Get();
